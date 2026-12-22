@@ -1,0 +1,5 @@
+build --incompatible_strict_action_env
+build --keep_going
+test --test_output=errors
+# This takes your options for Rattle's own folder.
+try-import %workspace%/../rattle/rattle/user.bazelrc

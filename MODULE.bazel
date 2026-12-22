@@ -1,0 +1,10 @@
+"""General-purpose crates for Rattle."""
+
+module(name = "rattle_extras")
+
+bazel_dep(name = "rattle")
+local_path_override(
+    module_name = "rattle",
+    # The `rattle` folder inside a checkout of https://github.com/anthropics/rattle.
+    path = "../rattle/rattle",
+)

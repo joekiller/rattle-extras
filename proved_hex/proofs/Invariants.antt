@@ -1,0 +1,35 @@
+-- What each loop keeps true.
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌≤◌
+from Rattle.proved_hex.crate.given use decode-given, encode-given
+from Rattle.proved_hex.specs use value
+use Rattle.proved_hex.specs as specs
+from RattleGenerated.Prelude use List, None, Option, Some, [], cond, eqb, ◌++◌, ◌∷◌
+from std.Path use ◌≡◌
+
+-- Puts bytes in front of a result, if there is one.
+abbrev pub after : List ℕ → Option (List ℕ) → Option (List ℕ)
+after _ None = None
+after front (Some rest) = Some (front ++ rest)
+
+-- What is left to decode, when `high` still waits for its second digit. It is 16 if none does.
+-- This follows the loop a character at a time, where `decode` takes two.
+abbrev pub resume : (high : ℕ) → List ℕ → Option (List ℕ)
+resume high [] = cond (eqb high 16) (Some []) None
+resume high (c ∷ rest) =
+    cond (eqb (value c) 16) None
+        (cond (eqb high 16) (resume (value c) rest) (after [ high * 16 + value c ] (resume 16 rest)))
+
+-- What is written, with what is left to write, is the whole answer.
+abbrev pub encode {𝓁} : encode-given {𝓁, _}
+encode = record {
+  loop-byte = λ now. now.text ++ specs.encode now.byte-iterator ≡ specs.encode now.bytes.now;
+}
+
+abbrev pub decode {𝓁} : decode-given {𝓁, _}
+decode = record {
+  loop-c = λ now.
+      (now.high ≤ 16) × (after now.bytes (resume now.high now.c-iterator) ≡ specs.decode now.text.now);
+}

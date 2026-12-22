@@ -1,0 +1,84 @@
+//! Bytes as hexadecimal digits, proved correct.
+//!
+//! `specs/Lib.antt` says what each function returns. `lemmas/RoundTrip.antt` proves the theorem that
+//! ties the two together: decoding what `encode` wrote gives the same bytes back, for any bytes.
+
+#![targets("x86_64-linux")]
+#![total]
+
+/// Writes two lowercase digits for each byte.
+pub fn encode(bytes: &[u8]) -> Vec<u8>
+    ensures { result ≡ specs.encode bytes.now }
+{
+    let mut text = Vec::new();
+    for &byte in bytes {
+        // The high half comes first, as people write numbers.
+        text.push(digit(byte / 16));
+        text.push(digit(byte % 16));
+    }
+    text
+}
+
+/// The character for a number below 16.
+fn digit(n: u8) -> u8
+    requires { n < 16 }
+    ensures { result ≡ specs.digit n }
+{
+    // 48 is '0', and 87 is what brings 10 to 'a'.
+    if n < 10 { 48 + n } else { 87 + n }
+}
+
+/// The number that a character stands for, in either case, or 16 if it isn't a digit.
+fn value(c: u8) -> u8
+    ensures { result ≡ specs.value c }
+{
+    if 48 <= c && c <= 57 {
+        c - 48
+    } else if 97 <= c && c <= 102 {
+        c - 87
+    } else if 65 <= c && c <= 70 {
+        c - 55
+    } else {
+        16
+    }
+}
+
+/// Reads two digits for each byte. `None` if a character isn't a digit, or if one is left over.
+pub fn decode(text: &[u8]) -> Option<Vec<u8>>
+    ensures { result ≡ specs.decode text.now }
+{
+    let mut bytes = Vec::new();
+    // The digit that still waits for its second half, or 16 if there is none.
+    let mut high = 16;
+    for &c in text {
+        let n = value(c);
+        if n == 16 {
+            return None;
+        }
+        if high == 16 {
+            high = n;
+        } else {
+            bytes.push(high * 16 + n);
+            high = 16;
+        }
+    }
+    if high == 16 { Some(bytes) } else { None }
+}
+
+// The contracts already say all of this. These show what they mean in characters.
+
+#[test]
+fn writes_two_digits_for_each_byte()
+    panics_only_if { ⊤ }
+{
+    assert!(encode(b"\x00\x9f\xff").as_slice() == b"009fff");
+}
+
+#[test]
+fn reads_either_case_and_refuses_the_rest()
+    panics_only_if { ⊤ }
+{
+    assert!(decode(b"9fFF").is_some_and(|bytes| bytes.as_slice() == b"\x9f\xff"));
+    assert!(decode(b"9").is_none());
+    assert!(decode(b"+9").is_none());
+}

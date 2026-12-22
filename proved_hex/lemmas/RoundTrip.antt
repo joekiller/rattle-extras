@@ -1,0 +1,20 @@
+-- Decoding undoes encoding, for any bytes.
+
+from Prim.Native.Nat use ℕ, ◌%◌, ◌/◌, ◌<◌
+from Rattle.proved_hex.specs use decode, digit, encode, value
+from RattleGenerated.Prelude use List, Some, [], ⊤, ◌∷◌
+from std.Path use refl, ◌≡◌
+
+-- A `u8` is below 256. A clause sees only a list of numbers, so this says it of each one.
+abbrev pub AreBytes : List ℕ → Type 0
+AreBytes [] = ⊤
+AreBytes (byte ∷ rest) = (byte < 256) × AreBytes rest
+
+pub value-digit : (n : ℕ) → n < 16 → value (digit n) ≡ n
+value-digit n small = grind
+
+-- By induction on the bytes. A byte is `byte / 16 * 16 + byte % 16`, and both halves are digits.
+pub decode-encode : (bytes : List ℕ) → AreBytes bytes → decode (encode bytes) ≡ Some bytes
+decode-encode [] _ = refl
+decode-encode (byte ∷ rest) (small, smalls) =
+    rw (value-digit (byte / 16) omega, value-digit (byte % 16) omega, decode-encode rest smalls) grind

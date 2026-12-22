@@ -1,0 +1,33 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.proved_hex.crate.invariants use after, resume
+from Rattle.proved_hex.specs use decode, pair, value
+from RattleGenerated.Prelude use List, None, Option, Some, [], cond, eqb, ◌++◌, ◌∷◌
+from std.List use append-nil, append_assoc
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+pub value-le : (c : ℕ) → value c ≤ 16
+value-le c = grind
+
+pub after-after : (xs ys : List ℕ) (r : Option (List ℕ)) → after xs (after ys r) ≡ after (xs ++ ys) r
+after-after xs ys None = refl
+after-after xs ys (Some r) = ap Some (sym (append_assoc xs ys r))
+
+joined : (m n : ℕ) (other r : Option (List ℕ)) → m ≤ 16 → n ≤ 16
+    → cond (eqb m 16) None (cond (eqb n 16) None (cond (eqb m 16) other (after [ m * 16 + n ] r)))
+      ≡ pair m n r
+joined m n other None small_m small_n = grind
+joined m n other (Some rest) small_m small_n = grind
+
+-- A character at a time gives the same as two at a time.
+pub resume-decode : (text : List ℕ) → resume 16 text ≡ decode text
+resume-decode [] = refl
+resume-decode (c ∷ []) = grind
+resume-decode (c ∷ d ∷ rest) =
+    joined (value c) (value d) (resume (value d) rest) (resume 16 rest) (value-le c) (value-le d)
+      ∙ ap (pair (value c) (value d)) (resume-decode rest)
+
+pub ruleset default_tactic = (auto, append-nil, append_assoc, after-after, resume-decode, value-le)

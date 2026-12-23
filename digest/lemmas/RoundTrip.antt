@@ -1,0 +1,176 @@
+-- Reading undoes writing, for any bytes. For Base64, writing undoes reading too: only one text means these bytes.
+
+from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌<◌, ◌≤◌
+from Rattle.digest.specs use
+    base64, base64_digit, base64_read, base64_value, followed_by, hex, hex_digit, hex_read, hex_value, lowercase,
+    one_byte, three_bytes, two_bytes, uppercase
+from RattleGenerated.Prelude use ⊤
+from native.Bool use eqb
+from native.List use length
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], append-nil, ◌++◌, ◌∷◌
+from std.Logic use ◌≢◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- A `u8` is below 256. A clause sees only a list of numbers, so this says it of each one.
+abbrev pub AreBytes : List ℕ → Type 0
+AreBytes [] = ⊤
+AreBytes (byte ∷ rest) = (byte < 256) × AreBytes rest
+
+-- ---- Hexadecimal
+
+lower_value : (n : ℕ) → n < 16 → hex_value (hex_digit lowercase n) ≡ some n
+lower_value n small = grind
+
+upper_value : (n : ℕ) → n < 16 → hex_value (hex_digit uppercase n) ≡ some n
+upper_value n small = grind
+
+pub lower_reads_back : (bytes : List ℕ) → AreBytes bytes → hex_read (hex lowercase bytes) ≡ some bytes
+lower_reads_back [] _ = refl
+lower_reads_back (byte ∷ rest) (small, smalls) =
+    rw (lower_value (byte / 16) omega, lower_value (byte % 16) omega, lower_reads_back rest smalls) grind
+
+pub upper_reads_back : (bytes : List ℕ) → AreBytes bytes → hex_read (hex uppercase bytes) ≡ some bytes
+upper_reads_back [] _ = refl
+upper_reads_back (byte ∷ rest) (small, smalls) =
+    rw (upper_value (byte / 16) omega, upper_value (byte % 16) omega, upper_reads_back rest smalls) grind
+
+-- ---- Base64
+
+digit_reads : (n : ℕ) → n < 64 → base64_value (base64_digit n) ≡ some n
+digit_reads n small = grind
+
+not_padding : (n : ℕ) → eqb (base64_digit n) 61 ≡ false
+not_padding n = grind
+
+-- Four digits that aren't the last are three bytes, and then the rest is read.
+pub middle_read : (p q r s : ℕ) (rest : List ℕ) → 0 < length rest
+    → base64_read (p ∷ q ∷ r ∷ s ∷ rest)
+      ≡ followed_by (three_bytes (base64_value p) (base64_value q) (base64_value r) (base64_value s)) (base64_read rest)
+middle_read p q r s [] none_left = absurd (omega none_left)
+middle_read p q r s (_ ∷ _) _ = refl
+
+some_digits : (byte : ℕ) (rest : List ℕ) → 0 < length (base64 (byte ∷ rest))
+some_digits a [] = omega
+some_digits a (b ∷ []) = omega
+some_digits a (b ∷ c ∷ rest) = grind
+
+pub base64_reads_back : (bytes : List ℕ) → AreBytes bytes → base64_read (base64 bytes) ≡ some bytes
+base64_reads_back [] _ = refl
+base64_reads_back (a ∷ []) (small, _) =
+    rw (digit_reads (a / 4) omega, digit_reads (a % 4 * 16) omega) grind
+base64_reads_back (a ∷ b ∷ []) (small_a, (small_b, _)) =
+    rw (not_padding (b % 16 * 4), digit_reads (a / 4) omega, digit_reads (a % 4 * 16 + b / 16) omega, digit_reads (b % 16 * 4) omega) grind
+base64_reads_back (a ∷ b ∷ c ∷ []) (small_a, (small_b, (small_c, _))) =
+    rw (not_padding (c % 64), digit_reads (a / 4) omega, digit_reads (a % 4 * 16 + b / 16) omega, digit_reads (b % 16 * 4 + c / 64) omega, digit_reads (c % 64) omega) grind
+base64_reads_back (a ∷ b ∷ c ∷ d ∷ rest) (small_a, (small_b, (small_c, smalls))) =
+    middle_read (base64_digit (a / 4)) (base64_digit (a % 4 * 16 + b / 16)) (base64_digit (b % 16 * 4 + c / 64))
+        (base64_digit (c % 64)) (base64 (d ∷ rest)) (some_digits d rest)
+      ∙ rw (digit_reads (a / 4) omega, digit_reads (a % 4 * 16 + b / 16) omega,
+          digit_reads (b % 16 * 4 + c / 64) omega, digit_reads (c % 64) omega, base64_reads_back (d ∷ rest) smalls) grind
+
+-- The other way round.
+
+digit_written : (c : ℕ) {n : ℕ} → base64_value c ≡ some n → (base64_digit n ≡ c) × (n < 64)
+digit_written c is_n = grind
+
+no_value : {A : Type 0} {x : A} → none ≡ some x → ⊥
+no_value nothing = grind only (nothing)
+
+same_value : {A : Type 0} {x y : A} → some x ≡ some y → x ≡ y
+same_value same = grind only (same)
+
+-- Three bytes that were read are written as the same four digits, whatever follows.
+three_back : (p q r s : ℕ) {bytes : List ℕ} (at_p at_q at_r at_s : Option ℕ)
+    → base64_value p ≡ at_p → base64_value q ≡ at_q → base64_value r ≡ at_r → base64_value s ≡ at_s
+    → three_bytes at_p at_q at_r at_s ≡ some bytes
+    → (rest : List ℕ) → base64 (bytes ++ rest) ≡ p ∷ q ∷ r ∷ s ∷ base64 rest
+three_back p q r s (some a) (some b) (some c) (some d) is_a is_b is_c is_d read rest =
+    let (digit_a, small_a) = digit_written p is_a in
+    let (digit_b, small_b) = digit_written q is_b in
+    let (digit_c, small_c) = digit_written r is_c in
+    let (digit_d, small_d) = digit_written s is_d in
+    let x = a * 4 + b / 16 in
+    let y = b % 16 * 16 + c / 4 in
+    let z = c % 4 * 64 + d in
+    let first : x / 4 ≡ a = omega in
+    let second : x % 4 * 16 + y / 16 ≡ b = omega in
+    let third : y % 16 * 4 + z / 64 ≡ c = omega in
+    let fourth : z % 64 ≡ d = omega in
+    ap (λ bytes. base64 (bytes ++ rest)) (sym (same_value read))
+      ∙ rw (first, second, third, fourth, digit_a, digit_b, digit_c, digit_d) refl
+three_back p q r s none _ _ _ _ _ _ _ read _ = absurd (no_value read)
+three_back p q r s (some _) none _ _ _ _ _ _ read _ = absurd (no_value read)
+three_back p q r s (some _) (some _) none _ _ _ _ _ read _ = absurd (no_value read)
+three_back p q r s (some _) (some _) (some _) none _ _ _ _ read _ = absurd (no_value read)
+
+two_back : (p q r : ℕ) {bytes : List ℕ} (at_p at_q at_r : Option ℕ)
+    → base64_value p ≡ at_p → base64_value q ≡ at_q → base64_value r ≡ at_r
+    → two_bytes at_p at_q at_r ≡ some bytes → base64 bytes ≡ [ p, q, r, 61 ]
+two_back p q r {bytes} (some a) (some b) (some c) is_a is_b is_c read =
+    let (digit_a, small_a) = digit_written p is_a in
+    let (digit_b, small_b) = digit_written q is_b in
+    let (digit_c, small_c) = digit_written r is_c in
+    let x = a * 4 + b / 16 in
+    let y = b % 16 * 16 + c / 4 in
+    let zeros : c % 4 ≡ 0 = grind only (read) in
+    let first : x / 4 ≡ a = omega in
+    let second : x % 4 * 16 + y / 16 ≡ b = omega in
+    let third : y % 16 * 4 ≡ c = omega in
+    let are_bytes : some [ x, y ] ≡ some bytes = subst (λ rest. cond (eqb rest 0) (some [ x, y ]) none ≡ some bytes) zeros read in
+    ap base64 (sym (same_value are_bytes)) ∙ rw (first, second, third, digit_a, digit_b, digit_c) refl
+two_back p q r none _ _ _ _ _ read = absurd (no_value read)
+two_back p q r (some _) none _ _ _ _ read = absurd (no_value read)
+two_back p q r (some _) (some _) none _ _ _ read = absurd (no_value read)
+
+one_back : (p q : ℕ) {bytes : List ℕ} (at_p at_q : Option ℕ)
+    → base64_value p ≡ at_p → base64_value q ≡ at_q
+    → one_byte at_p at_q ≡ some bytes → base64 bytes ≡ [ p, q, 61, 61 ]
+one_back p q {bytes} (some a) (some b) is_a is_b read =
+    let (digit_a, small_a) = digit_written p is_a in
+    let (digit_b, small_b) = digit_written q is_b in
+    let x = a * 4 + b / 16 in
+    let zeros : b % 16 ≡ 0 = grind only (read) in
+    let first : x / 4 ≡ a = omega in
+    let second : x % 4 * 16 ≡ b = omega in
+    let is_byte : some [ x ] ≡ some bytes = subst (λ rest. cond (eqb rest 0) (some [ x ]) none ≡ some bytes) zeros read in
+    ap base64 (sym (same_value is_byte)) ∙ rw (first, second, digit_a, digit_b) refl
+one_back p q none _ _ _ read = absurd (no_value read)
+one_back p q (some _) none _ _ read = absurd (no_value read)
+
+last_back : (p q r s : ℕ) {bytes : List ℕ} (is_padding is_more : Bool) → eqb s 61 ≡ is_padding → eqb r 61 ≡ is_more
+    → cond is_padding
+        (cond is_more (one_byte (base64_value p) (base64_value q))
+          (two_bytes (base64_value p) (base64_value q) (base64_value r)))
+        (three_bytes (base64_value p) (base64_value q) (base64_value r) (base64_value s))
+      ≡ some bytes
+    → base64 bytes ≡ [ p, q, r, s ]
+last_back p q r s true true is_s is_r read =
+    let end_s : s ≡ 61 = grind only (is_s) in
+    let end_r : r ≡ 61 = grind only (is_r) in
+    one_back p q _ _ refl refl read ∙ rw (end_s, end_r) refl
+last_back p q r s true false is_s is_r read =
+    let end_s : s ≡ 61 = grind only (is_s) in
+    two_back p q r _ _ _ refl refl refl read ∙ rw end_s refl
+last_back p q r s {bytes} false _ is_s is_r read =
+    ap base64 (sym (append-nil bytes)) ∙ three_back p q r s _ _ _ _ refl refl refl refl read []
+
+both : (front rest : Option (List ℕ)) {bytes : List ℕ} → followed_by front rest ≡ some bytes
+    → (before : List ℕ) × (after : List ℕ) × (front ≡ some before) × (rest ≡ some after) × (bytes ≡ before ++ after)
+both (some before) (some after) read = (before, after, refl, refl, sym (same_value read))
+both none _ read = absurd (no_value read)
+both (some _) none read = absurd (no_value read)
+
+pub base64_writes_back : (text : List ℕ) {bytes : List ℕ} → base64_read text ≡ some bytes → base64 bytes ≡ text
+base64_writes_back [] read = ap base64 (sym (same_value read))
+base64_writes_back (_ ∷ []) read = absurd (no_value read)
+base64_writes_back (_ ∷ _ ∷ []) read = absurd (no_value read)
+base64_writes_back (_ ∷ _ ∷ _ ∷ []) read = absurd (no_value read)
+base64_writes_back (p ∷ q ∷ r ∷ s ∷ []) read = last_back p q r s _ _ refl refl read
+base64_writes_back (p ∷ q ∷ r ∷ s ∷ t ∷ rest) read =
+    let (before, after, is_before, is_after, whole) =
+      both (three_bytes (base64_value p) (base64_value q) (base64_value r) (base64_value s)) (base64_read (t ∷ rest)) read in
+    ap base64 whole
+      ∙ three_back p q r s _ _ _ _ refl refl refl refl is_before after
+      ∙ ap (λ more. p ∷ q ∷ r ∷ s ∷ more) (base64_writes_back (t ∷ rest) is_after)

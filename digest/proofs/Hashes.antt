@@ -1,0 +1,89 @@
+-- What SHA-1 does around its blocks: the padding, the hash's bytes, and HMAC's masks.
+from RattleGenerated.Prelude use ThisTarget
+mod Hashes ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use bit_xor, min, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.core.specs.Lemmas.Unsafe.Elements use take_next
+from Rattle.core.specs.Numbers.Bits use big_endian
+from Rattle.digest.specs use bytes_of_words, xor_each
+from native.List use
+    drop, drop-append, drop-replicate, drop_of_length-le, get_elem?, length, length-append, length-take, replicate, set,
+    take, take-append_of_le, take-replicate, take-take, take_of_length-le
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- One more byte is mixed.
+pub xor_next : (mask : ℕ) (all : List ℕ) (i : ℕ) {x : ℕ}
+    → get_elem? (xor_each mask (take i all) ++ drop i all) i ≡ some x
+    → set (xor_each mask (take i all) ++ drop i all) i (bit_xor x mask)
+      ≡ xor_each mask (take (suc i) all) ++ drop (suc i) all
+xor_next mask [] zero at_x = absurd (grind only (at_x))
+xor_next mask [] (suc i) at_x = absurd (grind only (at_x))
+xor_next mask (y ∷ rest) zero {x} at_x =
+    let same : x ≡ y = grind only (at_x) in
+    ap (λ z. bit_xor z mask ∷ rest) same
+xor_next mask (y ∷ rest) (suc i) at_x = ap (λ more. bit_xor y mask ∷ more) (xor_next mask rest i at_x)
+
+-- ---- The hash's bytes
+
+four_each : (words : List ℕ) → length (bytes_of_words words) ≡ 4 * length words
+four_each [] = refl
+four_each (word ∷ rest) = let more = four_each rest in grind (auto, more)
+
+one_more_word : (words : List ℕ) (x : ℕ) → bytes_of_words (words ++ [ x ]) ≡ bytes_of_words words ++ big_endian 4 x
+one_more_word [] x = refl
+one_more_word (word ∷ rest) x =
+    ap (λ more. big_endian 4 word ++ more) (one_more_word rest x)
+      ∙ sym (append_assoc (big_endian 4 word) (bytes_of_words rest) (big_endian 4 x))
+
+-- One more word is written over the zeros.
+pub word_written : (state : List ℕ) (i : ℕ) {x : ℕ} → length state ≡ 5 → i < 5 → get_elem? state i ≡ some x
+    → let hash = bytes_of_words (take i state) ++ replicate (20 - i * 4) 0 in
+      (take (i * 4) (take (i * 4 + 4) hash) ++ big_endian 4 x) ++ drop (i * 4 + 4) hash
+      ≡ bytes_of_words (take (i + 1) state) ++ replicate (20 - (i + 1) * 4) 0
+word_written state i {x} five more at_x =
+    let front = bytes_of_words (take i state) in
+    let zeros = replicate (20 - i * 4) 0 in
+    let long : length front ≡ i * 4 = four_each (take i state) ∙ ap (λ n. 4 * n) (length-take i state) ∙ omega in
+    let kept : take (i * 4) (take (i * 4 + 4) (front ++ zeros)) ≡ front =
+      take-take (i * 4) (i * 4 + 4) (front ++ zeros)
+        ∙ ap (λ n. take n (front ++ zeros)) omega
+        ∙ take-append_of_le (length front) front zeros omega
+        ∙ take_of_length-le front omega in
+    let left : drop (i * 4 + 4) (front ++ zeros) ≡ replicate (20 - (i + 1) * 4) 0 =
+      drop-append (i * 4 + 4) front zeros
+        ∙ ap (λ gone. gone ++ drop (i * 4 + 4 - length front) zeros) (drop_of_length-le front omega)
+        ∙ drop-replicate (i * 4 + 4 - length front) (20 - i * 4) 0
+        ∙ ap (λ n. replicate n 0) omega in
+    let words : bytes_of_words (take (i + 1) state) ≡ front ++ big_endian 4 x =
+      ap bytes_of_words (take_next state i at_x) ∙ one_more_word (take i state) x in
+    rw (kept, left, words) refl
+
+-- ---- The padding
+
+-- The start of the constant that the code pads with.
+pub padding_is : (count : ℕ) → count < 64 → take {A = ℕ} (1 + count) (128 ∷ replicate 63 0) ≡ 128 ∷ replicate count 0
+padding_is count small =
+    let one_more : 1 + count ≡ suc count = omega in
+    let all_there : min count 63 ≡ count = omega in
+    ap (λ n. take {A = ℕ} n (128 ∷ replicate 63 0)) one_more
+      ∙ ap (λ rest. 128 ∷ rest) (take-replicate count 63 0 ∙ ap (λ n. replicate n 0) all_there)
+
+pub the_same : (m n : ℕ) → m ≡ n → m ≡ n
+the_same m n same = same
+
+-- The code wraps the length around at 2^64, and its eight bytes don't see what is above.
+pub length_wraps : (size long bits : ℕ) → size ≡ long % 2 ^ 64 → bits ≡ size * 8 % 2 ^ 64
+    → big_endian 8 bits ≡ big_endian 8 (long * 8)
+length_wraps size long bits is_size is_bits =
+    let b7 : bits / 2 ^ 56 % 256 ≡ long * 8 / 2 ^ 56 % 256 = omega in
+    let b6 : bits / 2 ^ 48 % 256 ≡ long * 8 / 2 ^ 48 % 256 = omega in
+    let b5 : bits / 2 ^ 40 % 256 ≡ long * 8 / 2 ^ 40 % 256 = omega in
+    let b4 : bits / 2 ^ 32 % 256 ≡ long * 8 / 2 ^ 32 % 256 = omega in
+    let b3 : bits / 2 ^ 24 % 256 ≡ long * 8 / 2 ^ 24 % 256 = omega in
+    let b2 : bits / 2 ^ 16 % 256 ≡ long * 8 / 2 ^ 16 % 256 = omega in
+    let b1 : bits / 2 ^ 8 % 256 ≡ long * 8 / 2 ^ 8 % 256 = omega in
+    let b0 : bits / 2 ^ 0 % 256 ≡ long * 8 / 2 ^ 0 % 256 = omega in
+    rw (b7, b6, b5, b4, b3, b2, b1, b0) refl

@@ -1,0 +1,39 @@
+-- Bytes as hexadecimal digits.
+
+from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌
+from native.Bool use leb, ltb
+from std.Bool use cond, ◌&&◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use Option, none, some
+
+-- What to add to a number from 10 to 15 for its letter: 87 brings 10 to "a", and 55 to "A".
+abbrev pub lowercase : ℕ
+lowercase = 87
+
+abbrev pub uppercase : ℕ
+uppercase = 55
+
+-- The character for a number below 16: "0" is 48.
+abbrev pub hex_digit : (letters n : ℕ) → ℕ
+hex_digit letters n = cond (ltb n 10) (48 + n) (letters + n)
+
+-- Two digits for each byte, the high one first.
+abbrev pub hex : (letters : ℕ) → List ℕ → List ℕ
+hex letters [] = []
+hex letters (byte ∷ rest) = hex_digit letters (byte / 16) ∷ hex_digit letters (byte % 16) ∷ hex letters rest
+
+-- The number that a character stands for, in either case.
+abbrev pub hex_value : ℕ → Option ℕ
+hex_value c =
+    cond (leb 48 c && leb c 57) (some (c - 48))
+      (cond (leb 97 c && leb c 102) (some (c - 87)) (cond (leb 65 c && leb c 70) (some (c - 55)) none))
+
+abbrev pub hex_pair : (high low : Option ℕ) → Option (List ℕ) → Option (List ℕ)
+hex_pair (some high) (some low) (some rest) = some ((high * 16 + low) ∷ rest)
+hex_pair _ _ _ = none
+
+-- One byte for every two digits. There is none if a character isn't a digit, or if one is left over.
+abbrev pub hex_read : List ℕ → Option (List ℕ)
+hex_read [] = some []
+hex_read (_ ∷ []) = none
+hex_read (high ∷ low ∷ rest) = hex_pair (hex_value high) (hex_value low) (hex_read rest)

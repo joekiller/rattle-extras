@@ -1,0 +1,85 @@
+-- Base64 as section 4 of RFC 4648 states it, with "+", "/" and padding.
+
+from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌
+from native.Bool use eqb, leb, ltb
+from std.Bool use Bool, cond, false, true, ◌&&◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use Option, none, some
+from std.Path use ◌≡◌
+from RattleGenerated.Prelude use Err, Ok, Result
+
+-- Table 1: the character for a number below 64. "A" is 65, "a" is 97, "0" is 48, "+" is 43 and "/" is 47.
+abbrev pub base64_digit : ℕ → ℕ
+base64_digit n =
+    cond (ltb n 26) (65 + n)
+      (cond (ltb n 52) (97 + (n - 26)) (cond (ltb n 62) (48 + (n - 52)) (cond (eqb n 62) 43 47)))
+
+-- Four digits for every three bytes, of six bits each. At the end, a digit's missing bits are zeros, and "=", which is
+-- 61, stands for each digit that has no bits.
+abbrev pub base64 : List ℕ → List ℕ
+base64 [] = []
+base64 (a ∷ []) = [ base64_digit (a / 4), base64_digit (a % 4 * 16), 61, 61 ]
+base64 (a ∷ b ∷ []) =
+    [ base64_digit (a / 4), base64_digit (a % 4 * 16 + b / 16), base64_digit (b % 16 * 4), 61 ]
+base64 (a ∷ b ∷ c ∷ rest) =
+    base64_digit (a / 4)
+      ∷ base64_digit (a % 4 * 16 + b / 16)
+      ∷ base64_digit (b % 16 * 4 + c / 64)
+      ∷ base64_digit (c % 64)
+      ∷ base64 rest
+
+-- The number that a digit stands for.
+abbrev pub base64_value : ℕ → Option ℕ
+base64_value c =
+    cond (leb 65 c && leb c 90) (some (c - 65))
+      (cond (leb 97 c && leb c 122) (some (c - 97 + 26))
+        (cond (leb 48 c && leb c 57) (some (c - 48 + 52))
+          (cond (eqb c 43) (some 62) (cond (eqb c 47) (some 63) none))))
+
+-- Four, three or two digits. The bits that no byte uses have to be zeros, so only one text means these bytes.
+abbrev pub three_bytes : (p q r s : Option ℕ) → Option (List ℕ)
+three_bytes (some p) (some q) (some r) (some s) = some [ p * 4 + q / 16, q % 16 * 16 + r / 4, r % 4 * 64 + s ]
+three_bytes _ _ _ _ = none
+
+abbrev pub two_bytes : (p q r : Option ℕ) → Option (List ℕ)
+two_bytes (some p) (some q) (some r) = cond (eqb (r % 4) 0) (some [ p * 4 + q / 16, q % 16 * 16 + r / 4 ]) none
+two_bytes _ _ _ = none
+
+abbrev pub one_byte : (p q : Option ℕ) → Option (List ℕ)
+one_byte (some p) (some q) = cond (eqb (q % 16) 0) (some [ p * 4 + q / 16 ]) none
+one_byte _ _ = none
+
+abbrev pub followed_by : (front rest : Option (List ℕ)) → Option (List ℕ)
+followed_by (some front) (some rest) = some (front ++ rest)
+followed_by _ _ = none
+
+-- What the text means, if it is Base64. Only the last four characters may have padding.
+abbrev pub base64_read : List ℕ → Option (List ℕ)
+base64_read [] = some []
+base64_read (p ∷ q ∷ r ∷ s ∷ []) =
+    let value = base64_value in
+    cond (eqb s 61)
+      (cond (eqb r 61) (one_byte (value p) (value q)) (two_bytes (value p) (value q) (value r)))
+      (three_bytes (value p) (value q) (value r) (value s))
+base64_read (p ∷ q ∷ r ∷ s ∷ rest) =
+    let value = base64_value in
+    followed_by (three_bytes (value p) (value q) (value r) (value s)) (base64_read rest)
+base64_read _ = none
+
+-- What was read, whatever the error is if nothing was.
+abbrev pub read_well : {A E : Type 0} → Result A E → Option A
+read_well (Ok it) = some it
+read_well (Err _) = none
+
+abbrev pub four_digits : List ℕ → Option (List ℕ)
+four_digits (p ∷ q ∷ r ∷ s ∷ []) = three_bytes (base64_value p) (base64_value q) (base64_value r) (base64_value s)
+four_digits _ = none
+
+-- What was found is added to the bytes before, or nothing was and that is an error.
+abbrev pub Adds : (found : Option (List ℕ)) (before after : List ℕ) (is_read : Bool) → Type 0
+Adds (some bytes) before after is_read = (is_read ≡ true) × (after ≡ before ++ bytes)
+Adds none before after is_read = is_read ≡ false
+
+abbrev pub is_ok : {A E : Type 0} → Result A E → Bool
+is_ok (Ok _) = true
+is_ok (Err _) = false

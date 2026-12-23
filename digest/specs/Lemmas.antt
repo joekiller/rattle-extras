@@ -1,0 +1,3 @@
+-- The proofs that other crates may import, such as `Rattle.digest.specs.Lemmas.RoundTrip`.
+pub mod Examples
+pub mod RoundTrip

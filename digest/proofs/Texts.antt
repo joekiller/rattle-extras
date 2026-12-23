@@ -1,0 +1,148 @@
+-- Reading digits a group at a time.
+from RattleGenerated.Prelude use ThisTarget
+mod Texts ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_next
+from Rattle.digest.crate.invariants use after
+from Rattle.digest.specs use Adds, base64, base64_digit, base64_read, followed_by, four_digits, hex_pair, hex_read, hex_value
+from native.List use drop, drop_of_length-le, get_elem?, length, length-drop
+from std.Bool use Bool, false, true
+from std.List use List, [], append_assoc, ◌++◌, ◌∷◌
+from std.Logic use ◌≢◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub after-after : (xs ys : List ℕ) (r : Option (List ℕ)) → after xs (after ys r) ≡ after (xs ++ ys) r
+after-after xs ys none = refl
+after-after xs ys (some r) = ap some (sym (append_assoc xs ys r))
+
+-- The next items of a list, taken out of the rest.
+pub two_next : (l : List ℕ) (i : ℕ) {p q : ℕ} → get_elem? l i ≡ some p → get_elem? l (i + 1) ≡ some q
+    → drop i l ≡ p ∷ q ∷ drop (i + 2) l
+two_next l i {p} {q} at_p at_q =
+    let after_both : drop (i + 1 + 1) l ≡ drop (i + 2) l = ap (λ n. drop n l) omega in
+    drop_next l i at_p ∙ ap (λ rest. p ∷ rest) (drop_next l (i + 1) at_q ∙ ap (λ rest. q ∷ rest) after_both)
+
+pub four_next : (l : List ℕ) (i : ℕ) {p q r s : ℕ}
+    → get_elem? l i ≡ some p → get_elem? l (i + 1) ≡ some q
+    → get_elem? l (i + 2) ≡ some r → get_elem? l (i + 3) ≡ some s
+    → drop i l ≡ p ∷ q ∷ r ∷ s ∷ drop (i + 4) l
+four_next l i {p} {q} {r} {s} at_p at_q at_r at_s =
+    let at_s : get_elem? l (i + 2 + 1) ≡ some s = subst (λ n. get_elem? l n ≡ some s) omega at_s in
+    let after_all : drop (i + 2 + 2) l ≡ drop (i + 4) l = ap (λ n. drop n l) omega in
+    two_next l i at_p at_q
+      ∙ ap (λ rest. p ∷ q ∷ rest) (two_next l (i + 2) at_r at_s ∙ ap (λ rest. r ∷ s ∷ rest) after_all)
+
+pub odd_is_not_hex : (text : List ℕ) → length text % 2 ≢ 0 → hex_read text ≡ none
+odd_is_not_hex [] odd = absurd (odd refl)
+odd_is_not_hex (_ ∷ []) odd = refl
+odd_is_not_hex (h ∷ l ∷ rest) odd =
+    rw (odd_is_not_hex rest (λ even. odd (grind (auto, even)))) grind
+
+pub not_fours_is_not_base64 : (text : List ℕ) → length text % 4 ≢ 0 → base64_read text ≡ none
+not_fours_is_not_base64 [] odd = absurd (odd refl)
+not_fours_is_not_base64 (_ ∷ []) odd = refl
+not_fours_is_not_base64 (_ ∷ _ ∷ []) odd = refl
+not_fours_is_not_base64 (_ ∷ _ ∷ _ ∷ []) odd = refl
+not_fours_is_not_base64 (_ ∷ _ ∷ _ ∷ _ ∷ []) odd = absurd (odd refl)
+not_fours_is_not_base64 (p ∷ q ∷ r ∷ s ∷ t ∷ rest) odd =
+    rw (not_fours_is_not_base64 (t ∷ rest) (λ even. odd (grind (auto, even)))) grind
+
+pub bad_first : (p : ℕ) (rest : List ℕ) → hex_value p ≡ none → hex_read (p ∷ rest) ≡ none
+bad_first p [] bad = refl
+bad_first p (q ∷ rest) bad = rw bad refl
+
+pub first_is_not_hex : (text : List ℕ) (i : ℕ) {p : ℕ} → get_elem? text i ≡ some p → hex_value p ≡ none
+    → hex_read (drop i text) ≡ none
+first_is_not_hex text i {p} at_p bad = ap hex_read (drop_next text i at_p) ∙ bad_first p _ bad
+
+pub hex_step : (text : List ℕ) (i : ℕ) {p q : ℕ} → get_elem? text i ≡ some p → get_elem? text (i + 1) ≡ some q
+    → hex_read (drop i text) ≡ hex_pair (hex_value p) (hex_value q) (hex_read (drop (i + 2) text))
+hex_step text i at_p at_q = ap hex_read (two_next text i at_p at_q)
+
+before_more : (p q r s : ℕ) (rest : List ℕ) → 0 < length rest
+    → base64_read (p ∷ q ∷ r ∷ s ∷ rest)
+      ≡ followed_by (four_digits [ p, q, r, s ]) (base64_read rest)
+before_more p q r s [] none_left = absurd (omega none_left)
+before_more p q r s (_ ∷ _) _ = refl
+
+-- Four digits that aren't the last.
+pub base64_step : (text : List ℕ) (i : ℕ) {p q r s : ℕ}
+    → get_elem? text i ≡ some p → get_elem? text (i + 1) ≡ some q
+    → get_elem? text (i + 2) ≡ some r → get_elem? text (i + 3) ≡ some s
+    → i + 4 < length text
+    → base64_read (drop i text)
+      ≡ followed_by (four_digits [ p, q, r, s ])
+          (base64_read (drop (i + 4) text))
+base64_step text i {p} {q} {r} {s} at_p at_q at_r at_s more =
+    let left : length (drop (i + 4) text) ≡ length text - (i + 4) = length-drop (i + 4) text in
+    let is_more : 0 < length (drop (i + 4) text) = omega in
+    ap base64_read (four_next text i at_p at_q at_r at_s) ∙ before_more p q r s (drop (i + 4) text) is_more
+
+-- The last four digits.
+pub base64_last : (text : List ℕ) (i : ℕ) {p q r s : ℕ}
+    → get_elem? text i ≡ some p → get_elem? text (i + 1) ≡ some q
+    → get_elem? text (i + 2) ≡ some r → get_elem? text (i + 3) ≡ some s
+    → length text ≤ i + 4
+    → base64_read (drop i text) ≡ base64_read [ p, q, r, s ]
+base64_last text i {p} {q} {r} {s} at_p at_q at_r at_s last =
+    ap base64_read
+      (four_next text i at_p at_q at_r at_s ∙ ap (λ rest. p ∷ q ∷ r ∷ s ∷ rest) (drop_of_length-le text last))
+
+-- Two digits that were read go to the bytes in front.
+pub hex_moves : (front : List ℕ) {v w : Option ℕ} {a b : ℕ} (rest : Option (List ℕ)) → v ≡ some a → w ≡ some b
+    → after (front ++ [ a * 16 + b ]) rest ≡ after front (hex_pair v w rest)
+hex_moves front none is_v is_w = rw (is_v, is_w) refl
+hex_moves front {a = a} {b = b} (some rest) is_v is_w =
+    rw (is_v, is_w) (ap some (append_assoc front [ a * 16 + b ] rest))
+
+-- What was found goes to the bytes in front.
+pub adds_more : (front new : List ℕ) (found rest : Option (List ℕ)) {is_read : Bool} → Adds found front new is_read
+    → is_read ≡ true → after new rest ≡ after front (followed_by found rest)
+adds_more front new none rest fails is_read = absurd (grind only (fails, is_read))
+adds_more front new (some bytes) none adds _ = refl
+adds_more front new (some bytes) (some rest) adds _ =
+    let is_new : new ≡ front ++ bytes = adds.1 in
+    rw is_new (ap some (append_assoc front bytes rest))
+
+pub adds_none : (front new : List ℕ) (found : Option (List ℕ)) {is_read : Bool} → Adds found front new is_read
+    → is_read ≡ false → found ≡ none
+adds_none front new none _ _ = refl
+adds_none front new (some bytes) {is_read = is_read} adds fails = 
+    let is_read : is_read ≡ true = adds.0 in
+    absurd (grind only (is_read, fails))
+
+-- The digits of three bytes, and then those of the rest.
+pub base64_three : (bytes : List ℕ) (i : ℕ) {a b c : ℕ}
+    → get_elem? bytes i ≡ some a → get_elem? bytes (i + 1) ≡ some b → get_elem? bytes (i + 2) ≡ some c
+    → base64 (drop i bytes)
+      ≡ [ base64_digit (a / 4), base64_digit (a % 4 * 16 + b / 16), base64_digit (b % 16 * 4 + c / 64), base64_digit (c % 64) ]
+        ++ base64 (drop (i + 3) bytes)
+base64_three bytes i {a} {b} {c} at_a at_b at_c =
+    let after_all : drop (i + 2 + 1) bytes ≡ drop (i + 3) bytes = ap (λ n. drop n bytes) omega in
+    ap base64
+      (two_next bytes i at_a at_b
+        ∙ ap (λ rest. a ∷ b ∷ rest) (drop_next bytes (i + 2) at_c ∙ ap (λ rest. c ∷ rest) after_all))
+
+pub base64_two : (bytes : List ℕ) (i : ℕ) {a b : ℕ}
+    → get_elem? bytes i ≡ some a → get_elem? bytes (i + 1) ≡ some b → length bytes ≤ i + 2
+    → base64 (drop i bytes) ≡ base64 [ a, b ]
+base64_two bytes i {a} {b} at_a at_b last =
+    ap base64 (two_next bytes i at_a at_b ∙ ap (λ rest. a ∷ b ∷ rest) (drop_of_length-le bytes last))
+
+pub base64_one : (bytes : List ℕ) (i : ℕ) {a : ℕ} → get_elem? bytes i ≡ some a → length bytes ≤ i + 1
+    → base64 (drop i bytes) ≡ base64 [ a ]
+base64_one bytes i {a} at_a last =
+    ap base64 (drop_next bytes i at_a ∙ ap (λ rest. a ∷ rest) (drop_of_length-le bytes last))
+
+-- When nothing is left.
+pub nothing_left : (text : List ℕ) (i : ℕ) → length text ≤ i → drop i text ≡ []
+nothing_left text i all = drop_of_length-le text all
+
+-- The last digits have nothing after them.
+pub adds_last : (front new : List ℕ) (found : Option (List ℕ)) {is_read : Bool} → Adds found front new is_read
+    → is_read ≡ true → some new ≡ after front found
+adds_last front new none fails is_read = absurd (grind only (fails, is_read))
+adds_last front new (some bytes) adds _ = ap some adds.1

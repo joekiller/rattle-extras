@@ -1,0 +1,371 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+pub mod Blocks
+pub mod Hashes
+pub mod Texts
+
+from Prim.Native.Nat use bit_xor, suc, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.core.specs.Numbers.Bits use big_endian
+from Rattle.digest.crate.invariants use after
+from Rattle.digest.crate.proofs.Blocks use
+    fills_all, fills_part, fits_usize, five_added, five_read, one_sum, one_word_less, round_done, word_made,
+    word_read, written_all, written_part
+from Rattle.digest.crate.proofs.Hashes use length_wraps, padding_is, the_same, word_written, xor_next
+from Rattle.digest.crate.proofs.Texts use
+    adds_last, adds_more, adds_none, after-after, base64_last, base64_one, base64_step, base64_three,
+    base64_two, first_is_not_hex, hex_moves, hex_step, not_fours_is_not_base64, nothing_left, odd_is_not_hex
+from Rattle.digest.specs use
+    Working, absorb, added, base64_read, bytes_of_words, compress, extend, followed_by, hex_read, initial,
+    is_ok, padded, rounds, schedule, started, words_of_bytes, xor_each
+from RattleGenerated.Prelude use List, false, inl, inr, ltb, true
+from RattleIntegers.Proofs.Integer use integers
+from RattleLanguage.Target use address_space
+from native.List use
+    drop, drop-drop, drop-replicate, get_elem?, length, length-append, length-drop, length-take_of_le,
+    replicate, set, take, take-add, take_of_length-le
+from std.List use [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Option use none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+use Rattle.digest.crate.needs as needs
+
+pub ruleset default_tactic = (auto, integers, append-nil, append_assoc, after-after)
+
+pub hex-decode-returns-then-rem-ne0 {𝓁} : needs.hex-decode-returns-then-rem-ne0-goal {𝓁}
+hex-decode-returns-then-rem-ne0 known = grind (auto, odd_is_not_hex known.args.text.now)
+
+pub base64-decode-returns-then-rem-ne0 {𝓁} : needs.base64-decode-returns-then-rem-ne0-goal {𝓁}
+base64-decode-returns-then-rem-ne0 known = grind (auto, not_fours_is_not_base64 known.args.text.now)
+
+pub hex-decode-returns-in_err-high {𝓁} : needs.hex-decode-returns-in_err-high-goal {𝓁}
+hex-decode-returns-in_err-high known =
+    grind (auto, first_is_not_hex known.args.text.now known.loop-i.i known.element-text.is)
+
+pub hex-decode-returns-in_err-low {𝓁} : needs.hex-decode-returns-in_err-low-goal {𝓁}
+hex-decode-returns-in_err-low known =
+    grind (auto, hex_step known.args.text.now known.loop-i.i known.element-text.is known.element-text-2.is)
+
+pub hex-decode-loop-i-preserved {𝓁} : needs.hex-decode-loop-i-preserved-goal {𝓁}
+hex-decode-loop-i-preserved known =
+    let text = known.args.text.now in
+    let i = known.loop-i.i in
+    let next = known.i.is in
+    let step = hex_step text i known.element-text.is known.element-text-2.is in
+    let moved =
+      hex_moves known.loop-i.bytes (hex_read (drop (i + 2) text))
+        (sym known.digit-high.ensures.value ∙ known.in_ok-high.is)
+        (sym known.digit-low.ensures.value ∙ known.in_ok-low.is) in
+    (grind, grind, ap (λ j. after known.borrow-push.new (hex_read (drop j text))) next
+      ∙ ap (λ bytes. after bytes (hex_read (drop (i + 2) text))) known.push.ensures.value 
+      ∙ moved ∙ ap (after known.loop-i.bytes) (sym step) ∙ known.loop-i.invariant.2)
+
+pub hex-decode-returns {𝓁} : needs.hex-decode-returns-goal {𝓁}
+hex-decode-returns known = grind (auto, append-nil, nothing_left known.args.text.now known.loop-i.i)
+
+pub base64-encode-loop-bytes-preserved {𝓁} : needs.base64-encode-loop-bytes-preserved-goal {𝓁}
+base64-encode-loop-bytes-preserved known =
+    let step =
+      base64_three known.args.bytes.now known.loop-bytes.i known.element-bytes.is known.element-bytes-2.is
+        known.element-bytes-3.is in
+    grind (auto, append_assoc, step)
+
+pub base64-encode-returns-then-sub-eq2 {𝓁} : needs.base64-encode-returns-then-sub-eq2-goal {𝓁}
+base64-encode-returns-then-sub-eq2 known =
+    let last = base64_two known.args.bytes.now known.loop-bytes.i known.element-bytes.is known.element-bytes-2.is omega in
+    grind (auto, append_assoc, last)
+
+pub base64-encode-returns-then-sub-eq1 {𝓁} : needs.base64-encode-returns-then-sub-eq1-goal {𝓁}
+base64-encode-returns-then-sub-eq1 known =
+    let last = base64_one known.args.bytes.now known.loop-bytes.i known.element-bytes.is omega in
+    grind (auto, append_assoc, last)
+
+pub base64-encode-returns {𝓁} : needs.base64-encode-returns-goal {𝓁}
+base64-encode-returns known = grind (auto, append-nil, nothing_left known.args.bytes.now known.loop-bytes.i)
+
+-- Four digits in the middle, of which one is wrong.
+pub base64-decode-returns-in_err-read_three {𝓁} : needs.base64-decode-returns-in_err-read_three-goal {𝓁}
+base64-decode-returns-in_err-read_three known =
+    let text = known.args.text.now in
+    let i = known.loop-i.i in
+    let front = known.loop-i.bytes in
+    let rest = base64_read (drop (i + 4) text) in
+    let step =
+      base64_step text i known.element-text.is known.element-text-2.is known.element-text-3.is known.element-text-4.is
+        omega in
+    let bad = adds_none front _ _ known.read_three.ensures.value (ap is_ok known.in_err-read_three.is) in
+    ap (λ found. after front (followed_by found rest)) (sym bad) ∙ ap (after front) (sym step) ∙ known.loop-i.invariant.2
+
+-- Four digits in the middle that are read.
+pub base64-decode-loop-i-preserved {𝓁} : needs.base64-decode-loop-i-preserved-goal {𝓁}
+base64-decode-loop-i-preserved known =
+    let text = known.args.text.now in
+    let i = known.loop-i.i in
+    let front = known.loop-i.bytes in
+    let new = known.borrow-read_three.new in
+    let step =
+      base64_step text i known.element-text.is known.element-text-2.is known.element-text-3.is known.element-text-4.is
+        omega in
+    let moved =
+      adds_more front new _ (base64_read (drop (i + 4) text)) known.read_three.ensures.value
+        (ap is_ok known.in_ok-read_three.is) in
+    ( grind,
+      grind,
+      ap (λ j. after new (base64_read (drop j text))) known.i.is
+        ∙ moved
+        ∙ ap (after front) (sym step)
+        ∙ known.loop-i.invariant.2 )
+
+pub base64-decode-returns-in_err-read_last {𝓁} : needs.base64-decode-returns-in_err-read_last-goal {𝓁}
+base64-decode-returns-in_err-read_last known =
+    let front = known.loop-i.bytes in
+    let last =
+      base64_last known.args.text.now known.loop-i.i known.element-text.is known.element-text-2.is known.element-text-3.is
+        known.element-text-4.is omega in
+    let bad = adds_none front _ _ known.read_last.ensures.value (ap is_ok known.in_err-read_last.is) in
+    ap (after front) (sym bad) ∙ ap (after front) (sym last) ∙ known.loop-i.invariant.2
+
+pub base64-decode-returns {𝓁} : needs.base64-decode-returns-goal {𝓁}
+base64-decode-returns known =
+    let front = known.loop-i.bytes in
+    let last =
+      base64_last known.args.text.now known.loop-i.i known.element-text.is known.element-text-2.is known.element-text-3.is
+        known.element-text-4.is omega in
+    adds_last front _ _ known.read_last.ensures.value (ap is_ok known.in_ok-read_last.is)
+      ∙ ap (after front) (sym last)
+      ∙ known.loop-i.invariant.2
+
+pub base64-decode-returns-then-i-len {𝓁} : needs.base64-decode-returns-then-i-len-goal {𝓁}
+base64-decode-returns-then-i-len known = grind (auto, append-nil, nothing_left known.args.text.now known.loop-i.i)
+
+-- ---- SHA-1
+
+pub sha1-compress-loop-i-preserved {𝓁} : needs.sha1-compress-loop-i-preserved-goal {𝓁}
+sha1-compress-loop-i-preserved known =
+    let space = address_space known.target in
+    let next : (known.loop-i.i + 1) % space ≡ known.loop-i.i + 1 = fits_usize space _ known.target-width omega in
+    let step =
+      word_read known.loop-i.w known.args.block.now known.loop-i.i known.element-block.is known.element-block-2.is
+        known.element-block-3.is known.element-block-4.is known.from_be_bytes-w.ensures.value.0 omega in
+    rw next (step ∙ known.loop-i.invariant)
+
+pub sha1-compress-loop-i-2-preserved {𝓁} : needs.sha1-compress-loop-i-2-preserved-goal {𝓁}
+sha1-compress-loop-i-2-preserved known =
+    let w = known.loop-i-2.w in
+    let i = known.loop-i-2.i in
+    let space = address_space known.target in
+    let next : (i + 1) % space ≡ i + 1 = fits_usize space (i + 1) known.target-width omega in
+    let less : 80 - (i + 1) ≡ 80 - i - 1 = omega in
+    let made =
+      word_made w i omega omega known.element-w.is known.element-w-2.is known.element-w-3.is known.element-w-4.is
+        known.rotate_left-w.ensures.value in
+    rw (next, made, less) (sym (one_word_less (80 - i) (take i w) omega) ∙ known.loop-i-2.invariant)
+
+pub sha1-compress-loop-i-3-preserved {𝓁} : needs.sha1-compress-loop-i-3-preserved-goal {𝓁}
+sha1-compress-loop-i-3-preserved known =
+    let i = known.loop-i-3.i in
+    let space = address_space known.target in
+    let next : (i + 1) % space ≡ i + 1 = fits_usize space (i + 1) known.target-width omega in
+    let before : Working = record {
+      a = known.loop-i-3.a;
+      b = known.loop-i-3.b;
+      c = known.loop-i-3.c;
+      d = known.loop-i-3.d;
+      e = known.loop-i-3.e;
+    } in
+    let sum = one_sum known.rotate_left.ensures.value known.stage-f.ensures.function known.stage-f.ensures.constant
+        known.wrapping_add.ensures.value known.wrapping_add-2.ensures.value known.wrapping_add-3.ensures.value
+        known.wrapping_add-next.ensures.value in
+    rw (next, sum, known.rotate_left-c.ensures.value)
+      (sym (round_done known.loop-i-2.w i before known.element-w.is) ∙ known.loop-i-3.invariant)
+
+pub sha1-compress-loop-i-2-init {𝓁} : needs.sha1-compress-loop-i-2-init-goal {𝓁}
+sha1-compress-loop-i-2-init known =
+    let all_read : known.loop-i.i ≡ 16 = omega in
+    let block = known.args.block.now in
+    let nothing : drop (known.loop-i.i * 4) block ≡ [] = nothing_left block _ omega in
+    ap (extend 64)
+      (sym (append-nil (take 16 known.loop-i.w))
+        ∙ sym (rw (nothing, all_read) refl)
+        ∙ known.loop-i.invariant)
+
+pub sha1-compress-loop-i-3-init {𝓁} : needs.sha1-compress-loop-i-3-init-goal {𝓁}
+sha1-compress-loop-i-3-init known =
+    ap (rounds 0 known.loop-i-2.w)
+      (sym
+        (five_read known.args.state.old known.element-state.is known.element-state-2.is known.element-state-3.is
+          known.element-state-4.is known.element-state-5.is))
+
+pub sha1-compress-returns {𝓁} : needs.sha1-compress-returns-goal {𝓁}
+sha1-compress-returns known =
+    let state = known.args.state.old in
+    let w = known.loop-i-2.w in
+    let after : Working = record {
+      a = known.loop-i-3.a;
+      b = known.loop-i-3.b;
+      c = known.loop-i-3.c;
+      d = known.loop-i-3.d;
+      e = known.loop-i-3.e;
+    } in
+    let no_more : 0 ≡ 80 - known.loop-i-2.i = omega in
+    let all_made : w ≡ schedule known.args.block.now =
+      sym (take_of_length-le w {i = known.loop-i-2.i} omega)
+        ∙ ap (λ count. extend count (take known.loop-i-2.i w)) no_more
+        ∙ known.loop-i-2.invariant in
+    let all_done : after ≡ rounds 0 (schedule known.args.block.now) (started state) =
+      sym (ap (λ words. rounds known.loop-i-3.i words after) (nothing_left w known.loop-i-3.i omega))
+        ∙ known.loop-i-3.invariant
+        ∙ ap (λ words. rounds 0 words (started state)) all_made in
+    five_added state known.args.state.new after known.ranges.state-length known.element-state.is
+        known.wrapping_add-state.ensures.value known.element-state-6.is known.wrapping_add-state-2.ensures.value
+        known.element-state-7.is known.wrapping_add-state-3.ensures.value known.element-state-8.is
+        known.wrapping_add-state-4.ensures.value known.element-state-9.is known.wrapping_add-state-5.ensures.value
+        known.end-state
+      ∙ ap (added state) all_done
+
+pub sha1-sha1-returns {𝓁} : needs.sha1-sha1-returns-goal {𝓁}
+sha1-sha1-returns known =
+    known.finish.ensures.reads _ (known.update.ensures.reads [] known.new-hasher.ensures.reads)
+
+pub sha1-hmac_sha1-returns {𝓁} : needs.sha1-hmac_sha1-returns-goal {𝓁}
+sha1-hmac_sha1-returns known =
+    let inner =
+      known.finish.ensures.reads _
+        (known.update-2.ensures.reads _ (known.update.ensures.reads [] known.new-inner.ensures.reads)) in
+    known.finish-2.ensures.reads _
+        (known.update-4.ensures.reads _ (known.update-3.ensures.reads [] known.new-outer.ensures.reads))
+      ∙ rw (inner, known.xor_each.ensures.value, known.xor_each-2.ensures.value, known.key_block-block.ensures.value) refl
+
+pub sha1-xor_each-loop-i-preserved {𝓁} : needs.sha1-xor_each-loop-i-preserved-goal {𝓁}
+sha1-xor_each-loop-i-preserved known =
+    let i = known.loop-i.i in
+    let mask = known.args.mask in
+    let all = known.args.block in
+    let space = address_space known.target in
+    let next : (i + 1) % space ≡ suc i = fits_usize space (i + 1) known.target-width omega ∙ omega in
+    let so_far = known.loop-i.invariant in
+    let there = subst (λ now. get_elem? now i ≡ some known.element-block.value) so_far known.element-block.is in
+    ap (λ now. set now i (bit_xor known.element-block.value mask)) so_far
+      ∙ xor_next mask all i there
+      ∙ ap (λ n. xor_each mask (take n all) ++ drop n all) (sym next)
+
+pub sha1-impl-Sha1-finish-loop-i-preserved {𝓁} : needs.sha1-impl-Sha1-finish-loop-i-preserved-goal {𝓁}
+sha1-impl-Sha1-finish-loop-i-preserved known =
+    let i = known.loop-i.i in
+    let state = known.borrow-update-2.new.state in
+    let space = address_space known.target in
+    let next : (i + 1) % space ≡ i + 1 = fits_usize space (i + 1) known.target-width omega in
+    let written = known.checked_subslice-2.ensures.picks.1 in
+    let word : known.checked_subslice-2.result.new ≡ big_endian 4 known.element-self-state.value =
+      known.copy_from_slice.ensures.value ∙ known.to_be_bytes-2.ensures.value in
+    rw next
+      (written
+        ∙ ap (λ part. take (i * 4) (take (i * 4 + 4) known.loop-i.hash) ++ part ++ drop (i * 4 + 4) known.loop-i.hash) word
+        ∙ ap (λ hash. take (i * 4) (take (i * 4 + 4) hash) ++ big_endian 4 known.element-self-state.value ++ drop (i * 4 + 4) hash)
+            known.loop-i.invariant
+        ∙ word_written state i omega omega known.element-self-state.is)
+
+-- The two updates bring the message to `padded message`, which ends with a block.
+pub sha1-impl-Sha1-finish-returns-clause-reads {𝓁} : needs.sha1-impl-Sha1-finish-returns-clause-reads-goal {𝓁}
+unfolding replicate
+sha1-impl-Sha1-finish-returns-clause-reads known message reads =
+    let zeros = known.zeros.result in
+    let bits = known.wrapping_mul-bits.result in
+    let state = known.borrow-update-2.new.state in
+    let counted = reads.0.counted in
+    let after_one = known.update.ensures.reads message reads in
+    let after_both = known.update-2.ensures.reads _ after_one in
+    let zeros_are : zeros ≡ (119 - length message % 64) % 64 = omega in
+    let padding : known.checked_subslice.result.now ≡ 128 ∷ replicate ((119 - length message % 64) % 64) 0 =
+      known.checked_subslice.ensures.picks
+        ∙ padding_is zeros omega
+        ∙ ap (λ count. 128 ∷ replicate count 0) zeros_are in
+    let size : known.to_be_bytes.result ≡ big_endian 8 (length message * 8) =
+      known.to_be_bytes.ensures.value
+        ∙ length_wraps known.args.self.length (length message) bits reads.1 known.wrapping_mul-bits.ensures.value in
+    let whole : message ++ known.checked_subslice.result.now ++ known.to_be_bytes.result ≡ padded message =
+      rw (padding, size) refl in
+    known.loop-i.invariant
+      ∙ ap (λ words. bytes_of_words words ++ replicate (20 - known.loop-i.i * 4) 0) (take_of_length-le state {i = known.loop-i.i} omega)
+      ∙ ap (λ count. bytes_of_words state ++ replicate count 0) (the_same (20 - known.loop-i.i * 4) 0 omega)
+      ∙ append-nil (bytes_of_words state)
+      ∙ ap bytes_of_words (after_both.0.hashed ∙ ap (λ m. absorb (length m / 64) initial m) whole)
+
+pub sha1-key_block-returns-then-len-gt64 {𝓁} : needs.sha1-key_block-returns-then-len-gt64-goal {𝓁}
+unfolding replicate
+sha1-key_block-returns-then-len-gt64 known =
+    let long : ltb 64 (length known.args.key.now) ≡ true = grind in
+    known.checked_subslice.ensures.picks.1
+      ∙ rw (long, known.copy_from_slice.ensures.value, known.sha1.ensures.value) refl
+
+pub sha1-key_block-returns {𝓁} : needs.sha1-key_block-returns-goal {𝓁}
+sha1-key_block-returns known =
+    let short : ltb 64 (length known.args.key.now) ≡ false = grind in
+    let end : known.len-2.result ≡ length known.args.key.now = known.len-2.ensures.value in
+    known.checked_subslice-2.ensures.picks.1
+      ∙ rw (short, known.copy_from_slice-2.ensures.value, end)
+          (ap (λ zeros. known.args.key.now ++ zeros) (drop-replicate (length known.args.key.now) 64 0))
+
+pub sha1-impl-Sha1-update-loop-input-preserved {𝓁} : needs.sha1-impl-Sha1-update-loop-input-preserved-goal {𝓁}
+sha1-impl-Sha1-update-loop-input-preserved known =
+    let all = known.args.input.now in
+    let input = known.loop-input.input.now in
+    let done = length all - length input in
+    let now = known.split_at-now.result.0.now in
+    let later = known.split_at-now.result.1.now in
+    let count = known.min-take.result in
+    let buffer = known.loop-input.self-buffer in
+    let filled = known.loop-input.self-filled in
+    let after = known.borrow-checked_subslice.new in
+    let before = known.args.self.old in
+    let fits : count ≤ length input = known.split_at-now.ensures.fits in
+    let is_now : now ≡ take count input = known.split_at-now.ensures.front in
+    let is_later : later ≡ drop count input = known.split_at-now.ensures.rest in
+    let long_now : length now ≡ count = ap length is_now ∙ length-take_of_le count input fits in
+    let long_later : length later ≡ length input - count = ap length is_later ∙ length-drop count input in
+    let further : done + count ≡ length all - length later = omega in
+    let is_input : input ≡ drop done all = known.loop-input.invariant.1 in
+    let room : filled + count ≤ 64 = grind in
+    let end : known.filled.result ≡ filled + length now = omega in
+    let is_after : after ≡ (take filled (take (filled + length now) buffer) ++ now) ++ drop (filled + length now) buffer =
+      known.checked_subslice.ensures.picks.1
+        ∙ ap (λ part. (take filled (take known.filled.result buffer) ++ part) ++ drop known.filled.result buffer)
+            known.copy_from_slice.ensures.value
+        ∙ ap (λ e. (take filled (take e buffer) ++ now) ++ drop e buffer) end in
+    let grown : (message : List ℕ) → message ++ take done all ++ now ≡ message ++ take (length all - length later) all =
+      λ message.
+        append_assoc message (take done all) now
+          ∙ ap (λ more. message ++ more)
+              (ap (λ part. take done all ++ part) (is_now ∙ ap (take count) is_input)
+                ∙ sym (take-add done count all)
+                ∙ ap (λ n. take n all) further) in
+    ( omega,
+      is_later ∙ ap (drop count) is_input ∙ drop-drop count done all ∙ ap (λ n. drop n all) further,
+      grind,
+      λ message reads.
+        let so_far = known.loop-input.invariant.3 message reads in
+        elim known.if-filled-eq64.branch [
+          | inl way ↦
+            let full : filled + length now ≡ 64 = sym end ∙ way.if-filled-eq64.is in
+            let filled_all =
+              fills_all _ now known.loop-input.self-state buffer after filled so_far full known.loop-input.invariant.2
+                omega (written_all buffer now after filled omega is_after) in
+            rw (sym (grown message), way.self-state-is, way.compress.ensures.value, way.self-filled-is) filled_all
+          | inr way ↦
+            let part : filled + length now < 64 = grind in
+            let filled_part =
+              fills_part _ now known.loop-input.self-state buffer after filled so_far part
+                (written_part buffer now after filled omega is_after) in
+            rw (sym (grown message), way.self-state-is, way.self-filled-is, end) filled_part
+        ] )
+
+pub sha1-impl-Sha1-update-returns-clause-reads {𝓁} : needs.sha1-impl-Sha1-update-returns-clause-reads-goal {𝓁}
+sha1-impl-Sha1-update-returns-clause-reads known message reads =
+    let all = known.args.input.now in
+    let nothing : length known.loop-input.input.now ≡ 0 = grind in
+    let whole : message ++ take (length all - length known.loop-input.input.now) all ≡ message ++ all =
+      ap (λ more. message ++ more) (take_of_length-le all {i = length all - length known.loop-input.input.now} omega) in
+    let long : length (message ++ all) ≡ length message + length all = length-append message all in
+    let sized : known.wrapping_add-length.result ≡ length (message ++ all) % 2 ^ 64 = omega in
+    rw (known.end-self, sym whole) (known.loop-input.invariant.3 message reads, rw whole sized)

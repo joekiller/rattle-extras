@@ -1,0 +1,136 @@
+-- SHA-1 as FIPS 180-4 states it, with the standard's names, and HMAC as RFC 2104 does.
+
+from Prim.Native.Nat use bit_and, bit_xor, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌^◌
+from Rattle.core.specs.Numbers.Bits use big_endian, of_big_endian, rotate_left
+from native.Bool use ltb
+from native.List use drop, get_or, length, replicate, take
+from std.Bool use cond
+from std.List use List, [], map, ◌++◌, ◌∷◌
+from std.Path use ◌≡◌
+
+-- ---- The compression of one block
+
+-- Section 4.1.1: the function of round t. A word's complement is what is left of 2^32 - 1.
+abbrev pub f : (t x y z : ℕ) → ℕ
+f t x y z =
+    cond (ltb t 20) (bit_xor (bit_and x y) (bit_and (4294967295 - x) z))
+      (cond (ltb t 40) (bit_xor (bit_xor x y) z)
+        (cond (ltb t 60) (bit_xor (bit_xor (bit_and x y) (bit_and x z)) (bit_and y z))
+          (bit_xor (bit_xor x y) z)))
+
+-- Section 4.2.1: the constant of round t.
+abbrev pub K : (t : ℕ) → ℕ
+K t = cond (ltb t 20) 0x5A827999 (cond (ltb t 40) 0x6ED9EBA1 (cond (ltb t 60) 0x8F1BBCDC 0xCA62C1D6))
+
+-- The five working variables.
+pub record Working : Type 0 where
+  pub a : ℕ
+  pub b : ℕ
+  pub c : ℕ
+  pub d : ℕ
+  pub e : ℕ
+
+-- Section 6.1.2, step 3: round t, with this word of the schedule.
+abbrev pub round : (t word : ℕ) → Working → Working
+round t word w = record {
+  a = (rotate_left 32 w.a 5 + f t w.b w.c w.d + w.e + K t + word) % 2 ^ 32;
+  b = w.a;
+  c = rotate_left 32 w.b 30;
+  d = w.c;
+  e = w.d;
+}
+
+-- One round for each word, from round t on.
+abbrev pub rounds : (t : ℕ) → List ℕ → Working → Working
+rounds t [] w = w
+rounds t (word ∷ rest) w = rounds (suc t) rest (round t word w)
+
+-- The words of a block, four bytes each, the high byte first.
+abbrev pub words_of_bytes : List ℕ → List ℕ
+words_of_bytes (p ∷ q ∷ r ∷ s ∷ rest) = of_big_endian [ p, q, r, s ] ∷ words_of_bytes rest
+words_of_bytes _ = []
+
+-- Section 6.1.2, step 1: the next word of the schedule, from those 3, 8, 14 and 16 places before it.
+abbrev pub next_word : List ℕ → ℕ
+next_word w =
+    rotate_left 32
+      (bit_xor (bit_xor (bit_xor (get_or w (length w - 3) 0) (get_or w (length w - 8) 0)) (get_or w (length w - 14) 0))
+        (get_or w (length w - 16) 0))
+      1
+
+abbrev pub extend : (count : ℕ) → List ℕ → List ℕ
+extend zero w = w
+extend (suc count) w = extend count (w ++ [ next_word w ])
+
+-- The block's 16 words, and 64 more.
+abbrev pub schedule : List ℕ → List ℕ
+schedule block = extend 64 (words_of_bytes block)
+
+-- Steps 2 and 4: the variables start as the hash so far, and what comes out is added to it.
+abbrev pub added : List ℕ → Working → List ℕ
+added (a ∷ b ∷ c ∷ d ∷ e ∷ []) w =
+    [ (a + w.a) % 2 ^ 32, (b + w.b) % 2 ^ 32, (c + w.c) % 2 ^ 32, (d + w.d) % 2 ^ 32, (e + w.e) % 2 ^ 32 ]
+added other _ = other
+
+abbrev pub started : List ℕ → Working
+started hash = record {
+  a = get_or hash 0 0;
+  b = get_or hash 1 0;
+  c = get_or hash 2 0;
+  d = get_or hash 3 0;
+  e = get_or hash 4 0;
+}
+
+abbrev pub compress : (hash block : List ℕ) → List ℕ
+compress hash block = added hash (rounds 0 (schedule block) (started hash))
+
+-- ---- The hash of a message
+
+-- Section 5.3.1.
+abbrev pub initial : List ℕ
+initial = [ 0x67452301, 0xEFCDAB89, 0x98BADCFE, 0x10325476, 0xC3D2E1F0 ]
+
+-- The hash after the first `count` blocks, of 64 bytes each.
+abbrev pub absorb : (count : ℕ) (hash bytes : List ℕ) → List ℕ
+absorb zero hash _ = hash
+absorb (suc count) hash bytes = absorb count (compress hash (take 64 bytes)) (drop 64 bytes)
+
+-- Section 5.1.1: a one bit, as few zeros as leave 8 bytes of the last block, and there the length in bits. The standard
+-- allows no message of 2^64 bits or more. For one, this takes the length modulo 2^64.
+abbrev pub padded : List ℕ → List ℕ
+padded message =
+    message ++ (128 ∷ replicate ((119 - length message % 64) % 64) 0) ++ big_endian 8 (length message * 8)
+
+abbrev pub bytes_of_words : List ℕ → List ℕ
+bytes_of_words [] = []
+bytes_of_words (word ∷ rest) = big_endian 4 word ++ bytes_of_words rest
+
+abbrev pub sha1 : List ℕ → List ℕ
+sha1 message = bytes_of_words (absorb (length (padded message) / 64) initial (padded message))
+
+-- What a hasher that has read this message holds: the hash of its whole blocks, then the bytes that are left over, and
+-- how many there are.
+pub record Buffers (message state buffer : List ℕ) (filled : ℕ) : Type 0 where
+  pub hashed : state ≡ absorb (length message / 64) initial message
+  pub left_over : take filled buffer ≡ drop (64 * (length message / 64)) message
+  pub counted : filled ≡ length message % 64
+
+-- It also holds the message's length.
+abbrev pub HasRead : (message state buffer : List ℕ) (filled size : ℕ) → Type 0
+HasRead message state buffer filled size =
+    Buffers message state buffer filled × (size ≡ length message % 2 ^ 64)
+
+-- ---- HMAC-SHA-1
+
+abbrev pub xor_each : (mask : ℕ) → List ℕ → List ℕ
+xor_each mask bytes = map (λ byte. bit_xor byte mask) bytes
+
+-- The key as one block. A long key is replaced by its hash, and zeros follow.
+abbrev pub key_block : List ℕ → List ℕ
+key_block key =
+    cond (ltb 64 (length key)) (sha1 key ++ replicate 44 0) (key ++ replicate (64 - length key) 0)
+
+-- H(K xor opad, H(K xor ipad, text)), with 0x36 for ipad's bytes and 0x5C for opad's.
+abbrev pub hmac_sha1 : (key message : List ℕ) → List ℕ
+hmac_sha1 key message =
+    sha1 (xor_each 0x5C (key_block key) ++ sha1 (xor_each 0x36 (key_block key) ++ message))

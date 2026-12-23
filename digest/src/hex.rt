@@ -1,0 +1,100 @@
+//! Bytes as hexadecimal digits. `specs/Hex.antt` says what they are.
+
+#![dialect(Rust)]
+
+/// Writes two lowercase digits for each byte.
+#[total]
+pub fn encode(bytes: &[u8]) -> String
+    ensures { result ≡ specs.hex specs.lowercase bytes.now }
+{
+    encode_with(bytes, b'a' - 10)
+}
+
+/// Writes two uppercase digits for each byte.
+#[total]
+pub fn encode_upper(bytes: &[u8]) -> String
+    ensures { result ≡ specs.hex specs.uppercase bytes.now }
+{
+    encode_with(bytes, b'A' - 10)
+}
+
+/// Writes two digits for each byte. A digit from 10 to 15 is the letter that comes that far after `letters`.
+#[total]
+fn encode_with(bytes: &[u8], letters: u8) -> String
+    requires { letters < 112 }
+    ensures { result ≡ specs.hex letters bytes.now }
+{
+    let mut text = String::with_capacity(bytes.len() * 2);
+
+    for &byte in bytes {
+        text.push(write_digit(byte / 16, letters));
+        text.push(write_digit(byte % 16, letters));
+    }
+    text
+}
+
+/// The character for a number below 16.
+#[total]
+fn write_digit(n: u8, letters: u8) -> char
+    requires { n < 16 × letters < 112 }
+    ensures { result ≡ specs.hex_digit letters n }
+{
+    (if n < 10 { b'0' + n } else { letters + n }) as char
+}
+
+/// The value of one digit, in either case. `None` if it isn't one.
+#[total]
+pub fn digit(byte: u8) -> Option<u8>
+    ensures { result ≡ specs.hex_value byte }
+{
+    match byte {
+        b'0'..=b'9' => Some(byte - b'0'),
+        b'a'..=b'f' => Some(byte - b'a' + 10),
+        b'A'..=b'F' => Some(byte - b'A' + 10),
+        _ => None,
+    }
+}
+
+/// Reads two digits for each byte. `None` if a character isn't a digit, or if one is left over.
+#[total]
+pub fn decode(text: &[u8]) -> Option<Vec<u8>>
+    ensures { result ≡ specs.hex_read text.now }
+{
+    if text.len() % 2 != 0 {
+        return None;
+    }
+
+    let mut bytes = Vec::with_capacity(text.len() / 2);
+    let mut i = 0;
+
+    while i < text.len() {
+        let high = digit(text[i])?;
+        let low = digit(text[i + 1])?;
+
+        bytes.push(high * 16 + low);
+        i += 2;
+    }
+    Some(bytes)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn goes_both_ways() {
+        let bytes: Vec<u8> = (0..=255).collect();
+
+        assert_eq!(decode(encode(&bytes).as_bytes()), Some(bytes.clone()));
+        assert_eq!(decode(encode_upper(&bytes).as_bytes()), Some(bytes));
+        assert_eq!(encode(&[0x0F, 0xA0]), "0fa0");
+    }
+
+    #[test]
+    fn refuses_what_is_not_hexadecimal() {
+        assert_eq!(decode(b"abc"), None);
+        assert_eq!(decode(b"+f"), None);
+        assert_eq!(decode("é".as_bytes()), None);
+        assert_eq!(decode(b""), Some(vec![]));
+    }
+}

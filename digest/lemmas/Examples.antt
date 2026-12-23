@@ -1,0 +1,30 @@
+-- The standards' own examples, computed from `specs/`. They show that those say what the standards do.
+
+from Prim.Native.Nat use ℕ
+from Rattle.digest.specs use base64, hmac_sha1, sha1
+from std.List use List, [], ◌∷◌
+from std.Path use refl, ◌≡◌
+
+-- FIPS 180-4's example "abc".
+pub sha1_of_abc : sha1 [ 97, 98, 99 ]
+    ≡ [ 0xA9, 0x99, 0x3E, 0x36, 0x47, 0x06, 0x81, 0x6A, 0xBA, 0x3E, 0x25, 0x71, 0x78, 0x50, 0xC2, 0x6C, 0x9C, 0xD0, 0xD8, 0x9D ]
+unfolding native.List.replicate
+sha1_of_abc = refl
+
+-- RFC 2202's second case: the key "Jefe" and the message "what do ya want for nothing?".
+pub hmac_of_jefe : hmac_sha1 [ 74, 101, 102, 101 ]
+      [ 119, 104, 97, 116, 32, 100, 111, 32, 121, 97, 32, 119, 97, 110, 116, 32, 102, 111, 114, 32, 110, 111, 116, 104,
+        105, 110, 103, 63 ]
+    ≡ [ 0xEF, 0xFC, 0xDF, 0x6A, 0xE5, 0xEB, 0x2F, 0xA2, 0xD2, 0x74, 0x16, 0xD5, 0xF1, 0x84, 0xDF, 0x9C, 0x25, 0x9A, 0x7C, 0x79 ]
+unfolding native.List.replicate
+hmac_of_jefe = refl
+
+-- RFC 4648's examples "f", "fo" and "foobar", which are "Zg==", "Zm8=" and "Zm9vYmFy".
+pub base64_of_f : base64 [ 102 ] ≡ [ 90, 103, 61, 61 ]
+base64_of_f = refl
+
+pub base64_of_fo : base64 [ 102, 111 ] ≡ [ 90, 109, 56, 61 ]
+base64_of_fo = refl
+
+pub base64_of_foobar : base64 [ 102, 111, 111, 98, 97, 114 ] ≡ [ 90, 109, 57, 118, 89, 109, 70, 121 ]
+base64_of_foobar = refl

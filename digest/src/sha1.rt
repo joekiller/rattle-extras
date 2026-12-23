@@ -1,4 +1,6 @@
-//! SHA-1 (FIPS 180-4) and HMAC (RFC 2104).
+//! SHA-1 (FIPS 180-4) and HMAC (RFC 2104). `specs/Sha1.antt` says what both standards do.
+
+#![dialect(Rust)]
 
 /// The 20 bytes of a SHA-1 hash.
 pub type Sha1Hash = [u8; 20];
@@ -6,8 +8,19 @@ pub type Sha1Hash = [u8; 20];
 /// The size of a block. SHA-1 works through its input one block at a time.
 const BLOCK: usize = 64;
 
+/// What follows a message: a one bit, and then zeros. The first 1 to 64 of these bytes are used.
+const PADDING: [u8; BLOCK] = {
+    let mut bytes = [0; BLOCK];
+
+    bytes[0] = 0x80;
+    bytes
+};
+
 /// Hashes the input in one go.
-pub fn sha1(input: &[u8]) -> Sha1Hash {
+#[total]
+pub fn sha1(input: &[u8]) -> Sha1Hash
+    ensures { result ≡ specs.sha1 input.now }
+{
     let mut hasher = Sha1::new();
 
     hasher.update(input);
@@ -18,24 +31,45 @@ pub fn sha1(input: &[u8]) -> Sha1Hash {
 ///
 /// Flow: the key is brought to the size of a block, and then hashed in front of the message, and
 /// again in front of that hash. The two passes mix a different constant into the key.
-pub fn hmac_sha1(key: &[u8], message: &[u8]) -> Sha1Hash {
-    let mut block = [0u8; BLOCK];
-
-    // A long key is replaced by its hash. A short one is followed by zeros.
-    if key.len() > BLOCK {
-        block[..20].copy_from_slice(&sha1(key));
-    } else {
-        block[..key.len()].copy_from_slice(key);
-    }
-
+#[total]
+pub fn hmac_sha1(key: &[u8], message: &[u8]) -> Sha1Hash
+    ensures { result ≡ specs.hmac_sha1 key.now message.now }
+{
+    let block = key_block(key);
     let mut inner = Sha1::new();
-    inner.update(&block.map(|b| b ^ 0x36));
+    inner.update(&xor_each(block, 0x36));
     inner.update(message);
 
     let mut outer = Sha1::new();
-    outer.update(&block.map(|b| b ^ 0x5c));
+    outer.update(&xor_each(block, 0x5C));
     outer.update(&inner.finish());
     outer.finish()
+}
+
+/// Brings a key to the size of a block. A long one is replaced by its hash, and zeros follow.
+#[total]
+fn key_block(key: &[u8]) -> [u8; BLOCK]
+    ensures { result ≡ specs.key_block key.now }
+{
+    let mut block = [0u8; BLOCK];
+
+    if key.len() > BLOCK {
+        block[..20].copy_from_slice(&sha1(key));
+        return block;
+    }
+    block[..key.len()].copy_from_slice(key);
+    block
+}
+
+/// Mixes the same byte into each byte of a block.
+#[total]
+fn xor_each(mut block: [u8; BLOCK], mask: u8) -> [u8; BLOCK]
+    ensures { result ≡ specs.xor_each mask block }
+{
+    for i in 0..BLOCK {
+        block[i] ^= mask;
+    }
+    block
 }
 
 /// A SHA-1 hash of input that arrives in pieces.
@@ -56,15 +90,19 @@ pub struct Sha1 {
     state: [u32; 5],
     /// The bytes that don't fill a block yet, which are the first `filled` of these.
     buffer: [u8; BLOCK],
-    /// Always less than `BLOCK`, between calls.
+    /// Always less than `BLOCK`.
     filled: usize,
     /// The length of the whole input so far, in bytes.
     length: u64,
+    ghost within: { filled < 64 },
 }
 
 impl Sha1 {
     /// Starts a hash of no input.
-    pub fn new() -> Self {
+    #[total]
+    pub fn new() -> Self
+        ensures reads { specs.HasRead [] result.state result.buffer result.filled result.length }
+    {
         Self {
             state: [0x67452301, 0xEFCDAB89, 0x98BADCFE, 0x10325476, 0xC3D2E1F0],
             buffer: [0; BLOCK],
@@ -74,41 +112,49 @@ impl Sha1 {
     }
 
     /// Adds to the input.
-    pub fn update(&mut self, mut input: &[u8]) {
+    ///
+    /// The contract is for whatever `message` was read before this: afterwards, it is that and the input.
+    #[total]
+    pub fn update(&mut self, mut input: &[u8])
+        ensures reads { (message : List ℕ) (_ : specs.HasRead message self.old.state self.old.buffer self.old.filled self.old.length) → specs.HasRead (message ++ input.now) self.new.state self.new.buffer self.new.filled self.new.length }
+    {
         self.length = self.length.wrapping_add(input.len() as u64);
 
         // Top up the buffer until the input runs out, and hash it each time that it is full.
         while !input.is_empty() {
             let take = (BLOCK - self.filled).min(input.len());
             let (now, later) = input.split_at(take);
+            let filled = self.filled + take;
 
-            self.buffer[self.filled..self.filled + take].copy_from_slice(now);
-            self.filled += take;
+            self.buffer[self.filled..filled].copy_from_slice(now);
             input = later;
 
-            if self.filled == BLOCK {
+            if filled == BLOCK {
                 compress(&mut self.state, &self.buffer);
                 self.filled = 0;
+            } else {
+                self.filled = filled;
             }
         }
     }
 
     /// Ends the input and returns its hash.
-    pub fn finish(mut self) -> Sha1Hash {
+    #[total]
+    pub fn finish(mut self) -> Sha1Hash
+        ensures reads { (message : List ℕ) (_ : specs.HasRead message self.state self.buffer self.filled self.length) → result ≡ specs.sha1 message }
+    {
         // The standard counts the length in bits. Padding must not count, so read it first.
         let bits = self.length.wrapping_mul(8);
-
         // The padding is a one bit, then zeros up to 8 bytes before the end of a block, and then
         // the length. If fewer than 8 bytes are left after the one bit, it runs into another block.
-        self.update(&[0x80]);
-        while self.filled != BLOCK - 8 {
-            self.update(&[0]);
-        }
+        let zeros = (119 - self.filled) % BLOCK;
+
+        self.update(&PADDING[..1 + zeros]);
         self.update(&bits.to_be_bytes());
 
         let mut hash = [0; 20];
-        for (i, word) in self.state.iter().enumerate() {
-            hash[i * 4..i * 4 + 4].copy_from_slice(&word.to_be_bytes());
+        for i in 0..5 {
+            hash[i * 4..i * 4 + 4].copy_from_slice(&self.state[i].to_be_bytes());
         }
         hash
     }
@@ -120,8 +166,30 @@ impl Default for Sha1 {
     }
 }
 
+/// The function of round `t`, on three of the variables, and the round's constant.
+///
+/// There are four stages of 20 rounds. The second and the fourth differ only in the constant.
+#[total]
+fn stage(t: usize, b: u32, c: u32, d: u32) -> (u32, u32)
+    ensures function { result.0 ≡ specs.f t b c d }
+    ensures constant { result.1 ≡ specs.K t }
+{
+    if t < 20 {
+        ((b & c) ^ (!b & d), 0x5A827999)
+    } else if t < 40 {
+        (b ^ c ^ d, 0x6ED9EBA1)
+    } else if t < 60 {
+        ((b & c) ^ (b & d) ^ (c & d), 0x8F1BBCDC)
+    } else {
+        (b ^ c ^ d, 0xCA62C1D6)
+    }
+}
+
 /// Mixes one block into the state. This is the standard's section 6.1.2, with its names.
-fn compress(state: &mut [u32; 5], block: &[u8; BLOCK]) {
+#[total]
+fn compress(state: &mut [u32; 5], block: &[u8; BLOCK])
+    ensures { state.new ≡ specs.compress state.old block.now }
+{
     // The schedule starts with the block's 16 words. Each later word is made from four before it.
     let mut w = [0u32; 80];
     for i in 0..16 {
@@ -134,16 +202,7 @@ fn compress(state: &mut [u32; 5], block: &[u8; BLOCK]) {
     let [mut a, mut b, mut c, mut d, mut e] = *state;
 
     for i in 0..80 {
-        // Four stages of 20 rounds, each with its own function and constant.
-        let (f, k) = if i < 20 {
-            ((b & c) | (!b & d), 0x5A827999u32)
-        } else if i < 40 {
-            (b ^ c ^ d, 0x6ED9EBA1)
-        } else if i < 60 {
-            ((b & c) | (b & d) | (c & d), 0x8F1BBCDC)
-        } else {
-            (b ^ c ^ d, 0xCA62C1D6)
-        };
+        let (f, k) = stage(i, b, c, d);
         let next = a
             .rotate_left(5)
             .wrapping_add(f)
@@ -158,9 +217,11 @@ fn compress(state: &mut [u32; 5], block: &[u8; BLOCK]) {
         a = next;
     }
 
-    for (old, new) in state.iter_mut().zip([a, b, c, d, e]) {
-        *old = old.wrapping_add(new);
-    }
+    state[0] = state[0].wrapping_add(a);
+    state[1] = state[1].wrapping_add(b);
+    state[2] = state[2].wrapping_add(c);
+    state[3] = state[3].wrapping_add(d);
+    state[4] = state[4].wrapping_add(e);
 }
 
 #[cfg(test)]

@@ -1,0 +1,96 @@
+-- What each loop keeps true, and what shrinks in each.
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
+from Rattle.digest.crate.given use
+    base64-decode-given, base64-encode-given, hex-decode-given, hex-encode_with-given,
+    sha1-compress-given, sha1-impl-Sha1-finish-given, sha1-impl-Sha1-update-given, sha1-xor_each-given
+from Rattle.digest.specs use
+    Buffers, HasRead, base64, base64_read, bytes_of_words, extend, hex, hex_read, rounds, schedule, started,
+    words_of_bytes, xor_each
+from native.List use drop, length, replicate, take
+from std.List use List, [], ◌++◌
+from std.Option use Option, none, some
+from std.Path use ◌≡◌
+
+-- Puts bytes in front of what is read, if anything is.
+abbrev pub after : List ℕ → Option (List ℕ) → Option (List ℕ)
+after _ none = none
+after front (some rest) = some (front ++ rest)
+
+-- What is written, with what is left to write, is the whole text.
+abbrev pub hex-encode_with {𝓁} : hex-encode_with-given {𝓁, _}
+hex-encode_with = record {
+  loop-byte = λ now. now.text ++ hex now.letters now.byte-iterator ≡ hex now.letters now.bytes.now;
+}
+
+-- What is read, with what the rest says, is what the whole text says.
+abbrev pub hex-decode {𝓁} : hex-decode-given {𝓁, _}
+hex-decode = record {
+  loop-i = λ now.
+      (now.i % 2 ≡ 0)
+      × now.i ≤ length now.text.now
+      × (after now.bytes (hex_read (drop now.i now.text.now)) ≡ hex_read now.text.now);
+  loop-i-measure = λ now. length now.text - now.i;
+}
+
+abbrev pub base64-encode {𝓁} : base64-encode-given {𝓁, _}
+base64-encode = record {
+  loop-bytes = λ now.
+      now.i ≤ length now.bytes.now
+      × (now.text ++ base64 (drop now.i now.bytes.now) ≡ base64 now.bytes.now);
+  loop-bytes-measure = λ now. length now.bytes - now.i;
+}
+
+abbrev pub base64-decode {𝓁} : base64-decode-given {𝓁, _}
+base64-decode = record {
+  loop-i = λ now.
+      (now.i % 4 ≡ 0)
+      × now.i ≤ length now.text.now
+      × (after now.bytes (base64_read (drop now.i now.text.now)) ≡ base64_read now.text.now);
+  loop-i-measure = λ now. length now.text - now.i;
+}
+
+-- ---- SHA-1
+
+abbrev pub sha1-xor_each {𝓁} : sha1-xor_each-given {𝓁, _}
+sha1-xor_each = record {
+  loop-i = λ now.
+      now.block ≡ xor_each now.mask (take now.i now.args.block) ++ drop now.i now.args.block;
+}
+
+-- What is left of the input is its end, and whatever message was read before, what came off the front is read after it.
+abbrev pub sha1-impl-Sha1-update {𝓁} : sha1-impl-Sha1-update-given {𝓁, _}
+sha1-impl-Sha1-update = record {
+  loop-input = λ now.
+      let all = now.args.input.now in
+      let done = length all - length now.input.now in
+      let before = now.args.self.old in
+      let self = now.self.old in
+      length now.input.now ≤ length all
+      × (now.input.now ≡ drop done all)
+      × self.filled < 64
+      × ((message : List ℕ)
+          → HasRead message before.state before.buffer before.filled before.length
+          → Buffers (message ++ take done all) self.state self.buffer self.filled);
+  loop-input-measure = λ now. length now.input;
+}
+
+abbrev pub sha1-impl-Sha1-finish {𝓁} : sha1-impl-Sha1-finish-given {𝓁, _}
+sha1-impl-Sha1-finish = record {
+  loop-i = λ now.
+      now.hash ≡ bytes_of_words (take now.i now.self.state) ++ replicate (20 - now.i * 4) 0;
+}
+
+-- The first loop reads the block's words, the second makes the later ones, and the third does the rounds.
+abbrev pub sha1-compress {𝓁} : sha1-compress-given {𝓁, _}
+sha1-compress = record {
+  loop-i = λ now.
+      take now.i now.w ++ words_of_bytes (drop (now.i * 4) now.block.now) ≡ words_of_bytes now.block.now;
+  loop-i-2 = λ now. extend (80 - now.i) (take now.i now.w) ≡ schedule now.block.now;
+  loop-i-3 = λ now.
+      rounds now.i (drop now.i now.w)
+        (record { a = now.a; b = now.b; c = now.c; d = now.d; e = now.e; })
+      ≡ rounds 0 now.w (started now.args.state.old);
+}

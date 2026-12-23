@@ -1,0 +1,14 @@
+-- What the contracts of this crate mean. `Sha1` follows FIPS 180-4 and RFC 2104, `Base64` follows RFC 4648, and `Hex`
+-- is two digits for each byte. A byte is a number below 2^8, a word is one below 2^32, and text is its bytes.
+
+pub mod Base64
+pub mod Hex
+pub mod Lemmas
+pub mod Sha1
+pub from Rattle.digest.specs.Base64 use
+    Adds, base64, base64_digit, base64_read, base64_value, followed_by, four_digits, is_ok, one_byte, read_well,
+    three_bytes, two_bytes
+pub from Rattle.digest.specs.Hex use hex, hex_digit, hex_pair, hex_read, hex_value, lowercase, uppercase
+pub from Rattle.digest.specs.Sha1 use
+    Buffers, HasRead, K, Working, absorb, added, bytes_of_words, compress, extend, f, hmac_sha1, initial,
+    key_block, next_word, padded, round, rounds, schedule, sha1, started, words_of_bytes, xor_each

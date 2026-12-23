@@ -1,0 +1,208 @@
+-- SHA-1's blocks: what each pass of the loops of `compress` and `update` does.
+from RattleGenerated.Prelude use ThisTarget
+mod Blocks ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use bit_xor, min, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, drop_next, written_next
+from Rattle.core.specs.Numbers.Bits use big_endian, of_big_endian, rotate_left
+from Rattle.digest.crate.proofs.Texts use four_next
+from Rattle.digest.specs use
+    Buffers, Working, absorb, added, bytes_of_words, compress, extend, initial, next_word, round, rounds, started, words_of_bytes, xor_each
+from RattleLanguage.Target use PointerSize, bits32, bits64
+from RattleSpecs.ThisTarget use bits_in, usize_bits
+from native.Nat use mod-eq_of_lt
+from native.List use
+    drop, drop-append_of_le, drop-drop, drop_of_length-le, get_elem?, get_elem?-eq-get_or, get_or, get_or-take, length,
+    length-append, length-drop, length-take, length-take_of_le, set, take,
+    take-append_of_le, take-take, take_left, take_of_length-le
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+wide : (size : PointerSize) → 4294967296 ≤ 2 ^ bits_in size
+wide bits32 = omega
+wide bits64 = omega
+
+usize_is_wide : (space : ℕ) → space ≡ 2 ^ usize_bits → 4294967296 ≤ space
+unfolding usize_bits
+usize_is_wide space width = rw width (wide this_target.target.pointer_size)
+
+-- Whatever the target, a loop to 80 doesn't wrap around.
+pub fits_usize : (space n : ℕ) → space ≡ 2 ^ usize_bits → n < 4294967296 → n % space ≡ n
+fits_usize space n width small = mod-eq_of_lt (omega (usize_is_wide space width))
+
+-- ---- The schedule
+
+-- The next four bytes are the next word.
+pub word_read : (w block : List ℕ) (i : ℕ) {p q r s x : ℕ}
+    → get_elem? block (i * 4) ≡ some p → get_elem? block (i * 4 + 1) ≡ some q
+    → get_elem? block (i * 4 + 2) ≡ some r → get_elem? block (i * 4 + 3) ≡ some s
+    → x ≡ of_big_endian [ p, q, r, s ] → i < length w
+    → take (i + 1) (set w i x) ++ words_of_bytes (drop ((i + 1) * 4) block)
+      ≡ take i w ++ words_of_bytes (drop (i * 4) block)
+word_read w block i {p} {q} {r} {s} {x} at_p at_q at_r at_s is_x fits =
+    let rest = words_of_bytes (drop (i * 4 + 4) block) in
+    let same : words_of_bytes (drop ((i + 1) * 4) block) ≡ rest = ap (λ n. words_of_bytes (drop n block)) omega in
+    let front : take (i + 1) (set w i x) ≡ take i w ++ [ x ] = written_next w i x fits in
+    let word : words_of_bytes (drop (i * 4) block) ≡ x ∷ rest =
+      ap words_of_bytes (four_next block (i * 4) at_p at_q at_r at_s) ∙ ap (λ y. y ∷ rest) (sym is_x) in
+    rw (same, front, word) (append_assoc (take i w) [ x ] rest)
+
+some_same : {x y : ℕ} → some x ≡ some y → x ≡ y
+some_same same = grind only (same)
+
+-- An item before the end of what was made so far.
+earlier : (w : List ℕ) (i back : ℕ) {x : ℕ} → 0 < back → back ≤ i → i ≤ length w → get_elem? w (i - back) ≡ some x
+    → get_or (take i w) (length (take i w) - back) 0 ≡ x
+earlier w i back {x} some_back enough fits at_x =
+    let long : length (take i w) ≡ i = length-take i w ∙ omega in
+    let there : get_elem? w (i - back) ≡ some (get_or w (i - back) 0) = get_elem?-eq-get_or w 0 (omega) in
+    ap (λ n. get_or (take i w) (n - back) 0) long
+      ∙ get_or-take i w (i - back) 0 omega
+      ∙ some_same (sym there ∙ at_x)
+
+pub word_made : (w : List ℕ) (i : ℕ) {p q r s x : ℕ}
+    → 16 ≤ i → i < length w
+    → get_elem? w (i - 3) ≡ some p → get_elem? w (i - 8) ≡ some q
+    → get_elem? w (i - 14) ≡ some r → get_elem? w (i - 16) ≡ some s
+    → x ≡ rotate_left 32 (bit_xor (bit_xor (bit_xor p q) r) s) 1
+    → take (i + 1) (set w i x) ≡ take i w ++ [ next_word (take i w) ]
+word_made w i {p} {q} {r} {s} {x} enough fits at_p at_q at_r at_s is_x =
+    let is_p = earlier w i 3 omega omega omega at_p in
+    let is_q = earlier w i 8 omega omega omega at_q in
+    let is_r = earlier w i 14 omega omega omega at_r in
+    let is_s = earlier w i 16 omega omega omega at_s in
+    written_next w i x fits
+      ∙ ap (λ y. take i w ++ [ y ]) is_x
+      ∙ sym (rw (is_p, is_q, is_r, is_s) refl)
+
+pub one_word_less : (count : ℕ) (w : List ℕ) → 0 < count → extend count w ≡ extend (count - 1) (w ++ [ next_word w ])
+one_word_less zero w none_left = absurd (omega none_left)
+one_word_less (suc count) w _ =
+    let less : count ≡ suc count - 1 = omega in
+    ap (λ n. extend n (w ++ [ next_word w ])) less
+
+-- ---- The rounds
+
+pub round_done : (w : List ℕ) (i : ℕ) (now : Working) {x : ℕ} → get_elem? w i ≡ some x
+    → rounds i (drop i w) now ≡ rounds (i + 1) (drop (i + 1) w) (round i x now)
+round_done w i now {x} at_x =
+    let later : suc i ≡ i + 1 = omega in
+    ap (λ words. rounds i words now) (drop_next w i at_x)
+      ∙ ap (λ n. rounds n (drop (i + 1) w) (round i x now)) later
+
+-- The code wraps around after each addition, and the standard after the last.
+pub one_sum : {rotated mixed constant e word was_rotated was_mixed was_constant one two three four : ℕ}
+    → rotated ≡ was_rotated → mixed ≡ was_mixed → constant ≡ was_constant
+    → one ≡ (rotated + mixed) % 2 ^ 32 → two ≡ (one + e) % 2 ^ 32
+    → three ≡ (two + constant) % 2 ^ 32 → four ≡ (three + word) % 2 ^ 32
+    → four ≡ (was_rotated + was_mixed + e + was_constant + word) % 2 ^ 32
+one_sum is_rotated is_mixed is_constant is_one is_two is_three is_four = omega
+
+-- The five words of the hash, read one by one.
+pub five_read : (state : List ℕ) {a b c d e : ℕ}
+    → get_elem? state 0 ≡ some a → get_elem? state 1 ≡ some b → get_elem? state 2 ≡ some c
+    → get_elem? state 3 ≡ some d → get_elem? state 4 ≡ some e
+    → started state ≡ (record { a = a; b = b; c = c; d = d; e = e; })
+five_read (_ ∷ _ ∷ _ ∷ _ ∷ _ ∷ _) at_a at_b at_c at_d at_e = grind
+five_read _ at_a at_b at_c at_d at_e = grind
+
+-- The variables are added to them one by one.
+pub five_added : (state after : List ℕ) (w : Working) {a b c d e p q r s t : ℕ} → length state ≡ 5
+    → get_elem? state 0 ≡ some a → p ≡ (a + w.a) % 2 ^ 32
+    → get_elem? (set state 0 p) 1 ≡ some b → q ≡ (b + w.b) % 2 ^ 32
+    → get_elem? (set (set state 0 p) 1 q) 2 ≡ some c → r ≡ (c + w.c) % 2 ^ 32
+    → get_elem? (set (set (set state 0 p) 1 q) 2 r) 3 ≡ some d → s ≡ (d + w.d) % 2 ^ 32
+    → get_elem? (set (set (set (set state 0 p) 1 q) 2 r) 3 s) 4 ≡ some e → t ≡ (e + w.e) % 2 ^ 32
+    → after ≡ set (set (set (set (set state 0 p) 1 q) 2 r) 3 s) 4 t
+    → after ≡ added state w
+five_added (_ ∷ _ ∷ _ ∷ _ ∷ _ ∷ []) after w _ at_a is_p at_b is_q at_c is_r at_d is_s at_e is_t is_after = grind
+five_added state after w five at_a is_p at_b is_q at_c is_r at_d is_s at_e is_t is_after = absurd (grind only (five))
+
+-- ---- The hash of a message that grows
+
+pub absorb_front : (count : ℕ) (hash m more : List ℕ) → 64 * count ≤ length m
+    → absorb count hash (m ++ more) ≡ absorb count hash m
+absorb_front zero hash m more _ = refl
+absorb_front (suc count) hash m more long =
+    let first : take 64 (m ++ more) ≡ take 64 m = take-append_of_le 64 m more omega in
+    let rest : drop 64 (m ++ more) ≡ drop 64 m ++ more = drop-append_of_le 64 m more omega in
+    let still : 64 * count ≤ length (drop 64 m) = subst (λ n. 64 * count ≤ n) (sym (length-drop 64 m)) omega in
+    rw (first, rest) (absorb_front count (compress hash (take 64 m)) (drop 64 m) more still)
+
+pub absorb_next : (count : ℕ) (hash m : List ℕ)
+    → absorb (suc count) hash m ≡ compress (absorb count hash m) (take 64 (drop (64 * count) m))
+absorb_next zero hash m = refl
+absorb_next (suc count) hash m =
+    absorb_next count (compress hash (take 64 m)) (drop 64 m)
+      ∙ ap (λ rest. compress (absorb count (compress hash (take 64 m)) (drop 64 m)) (take 64 rest))
+          (drop-drop (64 * count) 64 m ∙ ap (λ n. drop n m) omega)
+
+-- More bytes that don't fill the block.
+pub fills_part : (m more state buffer after : List ℕ) (filled : ℕ) → Buffers m state buffer filled
+    → filled + length more < 64 → take (filled + length more) after ≡ take filled buffer ++ more
+    → Buffers (m ++ more) state after (filled + length more)
+fills_part m more state buffer after filled so_far part is_after =
+    let counted = so_far.counted in
+    let long : length (m ++ more) ≡ length m + length more = length-append m more in
+    let same : length (m ++ more) / 64 ≡ length m / 64 = omega in
+    record {
+      hashed =
+          so_far.hashed
+          ∙ sym (absorb_front (length m / 64) initial m more omega)
+          ∙ ap (λ n. absorb n initial (m ++ more)) (sym same);
+      left_over =
+          is_after
+          ∙ ap (λ rest. rest ++ more) so_far.left_over
+          ∙ sym (drop-append_of_le (64 * (length m / 64)) m more omega)
+          ∙ ap (λ n. drop (64 * n) (m ++ more)) (sym same);
+      counted = omega;
+    }
+
+-- More bytes that just fill it.
+pub fills_all : (m more state buffer after : List ℕ) (filled : ℕ) → Buffers m state buffer filled
+    → filled + length more ≡ 64 → filled < 64 → length after ≡ 64 → after ≡ take filled buffer ++ more
+    → Buffers (m ++ more) (compress state after) after 0
+fills_all m more state buffer after filled so_far full small sized is_after =
+    let counted = so_far.counted in
+    let n = length m / 64 in
+    let long : length (m ++ more) ≡ length m + length more = length-append m more in
+    let whole : take 64 after ≡ after = take_of_length-le after {i = 64} omega in
+    let one_more : length (m ++ more) / 64 ≡ suc n = omega in
+    let block : drop (64 * n) (m ++ more) ≡ after =
+      drop-append_of_le (64 * n) m more omega ∙ ap (λ rest. rest ++ more) (sym so_far.left_over) ∙ sym is_after in
+    record {
+      hashed =
+          ap (λ hash. compress hash after) (so_far.hashed ∙ sym (absorb_front n initial m more omega))
+          ∙ ap (compress (absorb n initial (m ++ more)))
+              (sym (ap (take 64) block ∙ whole))
+          ∙ sym (absorb_next n initial (m ++ more))
+          ∙ ap (λ k. absorb k initial (m ++ more)) (sym one_more);
+      left_over = sym (drop_of_length-le (m ++ more) omega);
+      counted = omega;
+    }
+
+-- The code writes them over the buffer, from `filled` on.
+front_kept : (buffer more : List ℕ) (filled : ℕ) → take filled (take (filled + length more) buffer) ≡ take filled buffer
+front_kept buffer more filled =
+    let least : min filled (filled + length more) ≡ filled = omega in
+    take-take filled (filled + length more) buffer ∙ ap (λ n. take n buffer) least
+
+pub written_part : (buffer more after : List ℕ) (filled : ℕ) → filled + length more ≤ length buffer
+    → after ≡ (take filled (take (filled + length more) buffer) ++ more) ++ drop (filled + length more) buffer
+    → take (filled + length more) after ≡ take filled buffer ++ more
+written_part buffer more after filled fits is_after =
+    let front = take filled buffer ++ more in
+    let long : filled + length more ≡ length front =
+      sym (length-append (take filled buffer) more ∙ ap (λ n. n + length more) (length-take_of_le filled buffer omega)) in
+    ap (take (filled + length more)) (is_after ∙ ap (λ kept. (kept ++ more) ++ drop (filled + length more) buffer) (front_kept buffer more filled))
+      ∙ ap (λ n. take n (front ++ drop (filled + length more) buffer)) long
+      ∙ take_left front (drop (filled + length more) buffer)
+
+pub written_all : (buffer more after : List ℕ) (filled : ℕ) → filled + length more ≡ length buffer
+    → after ≡ (take filled (take (filled + length more) buffer) ++ more) ++ drop (filled + length more) buffer
+    → after ≡ take filled buffer ++ more
+written_all buffer more after filled full is_after =
+    let nothing : drop (filled + length more) buffer ≡ [] = drop_of_length-le buffer omega in
+    is_after ∙ rw (nothing, front_kept buffer more filled) (append-nil (take filled buffer ++ more))

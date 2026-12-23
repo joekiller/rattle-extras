@@ -1,0 +1,215 @@
+//! Base64 (RFC 4648, section 4), with `+`, `/` and padding. `specs/Base64.antt` says what it is.
+
+#![dialect(Rust)]
+
+use std::fmt;
+
+/// Why a text isn't Base64.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DecodeError {
+    /// The length isn't a multiple of 4, so padding is missing or a character is.
+    InvalidLength,
+    /// This byte, at this position, isn't a digit, or it is padding that isn't at the end.
+    InvalidByte(usize, u8),
+    /// The last digit has bits that no byte uses. Several texts would then mean the same bytes.
+    UnusedBits,
+}
+
+impl fmt::Display for DecodeError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::InvalidLength => write!(f, "The length isn't a multiple of 4"),
+            Self::InvalidByte(position, byte) => write!(f, "Invalid byte {byte} at {position}"),
+            Self::UnusedBits => write!(f, "The last digit has bits that no byte uses"),
+        }
+    }
+}
+
+impl std::error::Error for DecodeError {}
+
+/// Writes 4 digits for every 3 bytes, with `=` where the last 3 aren't complete.
+///
+/// Flow: 3 bytes have the bits of 4 digits, 6 each. The last 1 or 2 bytes fill 2 or 3 digits, whose missing bits are
+/// zeros, and padding stands for the rest.
+#[total]
+pub fn encode(bytes: &[u8]) -> String
+    ensures { result ≡ specs.base64 bytes.now }
+{
+    let mut text = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    let mut i = 0;
+
+    while bytes.len() - i >= 3 {
+        let (a, b, c) = (bytes[i], bytes[i + 1], bytes[i + 2]);
+
+        push_digit(&mut text, a / 4);
+        push_digit(&mut text, a % 4 * 16 + b / 16);
+        push_digit(&mut text, b % 16 * 4 + c / 64);
+        push_digit(&mut text, c % 64);
+        i += 3;
+    }
+
+    if bytes.len() - i == 2 {
+        let (a, b) = (bytes[i], bytes[i + 1]);
+
+        push_digit(&mut text, a / 4);
+        push_digit(&mut text, a % 4 * 16 + b / 16);
+        push_digit(&mut text, b % 16 * 4);
+        text.push('=');
+        return text;
+    }
+    if bytes.len() - i == 1 {
+        let a = bytes[i];
+
+        push_digit(&mut text, a / 4);
+        push_digit(&mut text, a % 4 * 16);
+        text.push('=');
+        text.push('=');
+        return text;
+    }
+    text
+}
+
+/// Writes the digit for a number below 64.
+#[total]
+fn push_digit(text: &mut String, n: u8)
+    requires { n < 64 }
+    ensures { text.new ≡ text.old ++ [ specs.base64_digit n ] }
+{
+    let digit = match n {
+        0..=25 => b'A' + n,
+        26..=51 => b'a' + (n - 26),
+        52..=61 => b'0' + (n - 52),
+        62 => b'+',
+        _ => b'/',
+    };
+
+    text.push(digit as char);
+}
+
+/// Reads Base64, and accepts only what [`encode`] can write.
+#[total]
+pub fn decode(text: &[u8]) -> Result<Vec<u8>, DecodeError>
+    ensures { specs.read_well result ≡ specs.base64_read text.now }
+{
+    if text.len() % 4 != 0 {
+        return Err(DecodeError::InvalidLength);
+    }
+
+    let mut bytes = Vec::with_capacity(text.len() / 4 * 3);
+    let mut i = 0;
+
+    // Only the last two characters may be padding, so the last four are for later.
+    while i + 4 < text.len() {
+        read_three([text[i], text[i + 1], text[i + 2], text[i + 3]], i, &mut bytes)?;
+        i += 4;
+    }
+
+    // Only an empty text has nothing left here.
+    if i == text.len() {
+        return Ok(bytes);
+    }
+    read_last([text[i], text[i + 1], text[i + 2], text[i + 3]], i, &mut bytes)?;
+    Ok(bytes)
+}
+
+/// Reads the last four characters, which are 1 to 3 bytes. The first of them is at `position`.
+#[total]
+fn read_last(digits: [u8; 4], position: usize, bytes: &mut Vec<u8>) -> Result<(), DecodeError>
+    requires { position + 4 < 2 ^ usize_bits }
+    ensures { specs.Adds (specs.base64_read digits) bytes.old bytes.new (specs.is_ok result) }
+{
+    let [p, q, r, s] = digits;
+
+    if s != b'=' {
+        return read_three(digits, position, bytes);
+    }
+
+    let (p, q) = (value_of(p, position)?, value_of(q, position + 1)?);
+
+    if r != b'=' {
+        let r = value_of(r, position + 2)?;
+
+        if r % 4 != 0 {
+            return Err(DecodeError::UnusedBits);
+        }
+        bytes.push(p * 4 + q / 16);
+        bytes.push(q % 16 * 16 + r / 4);
+    } else {
+        if q % 16 != 0 {
+            return Err(DecodeError::UnusedBits);
+        }
+        bytes.push(p * 4 + q / 16);
+    }
+    Ok(())
+}
+
+/// Reads four digits, which are 3 bytes. The first of them is at `position`.
+#[total]
+fn read_three(digits: [u8; 4], position: usize, bytes: &mut Vec<u8>) -> Result<(), DecodeError>
+    requires { position + 4 < 2 ^ usize_bits }
+    ensures { specs.Adds (specs.four_digits digits) bytes.old bytes.new (specs.is_ok result) }
+{
+    let [p, q, r, s] = digits;
+    let (p, q) = (value_of(p, position)?, value_of(q, position + 1)?);
+    let (r, s) = (value_of(r, position + 2)?, value_of(s, position + 3)?);
+
+    bytes.push(p * 4 + q / 16);
+    bytes.push(q % 16 * 16 + r / 4);
+    bytes.push(r % 4 * 64 + s);
+    Ok(())
+}
+
+/// The value of this digit. Its position is for the error.
+#[total]
+fn value_of(byte: u8, position: usize) -> Result<u8, DecodeError>
+    ensures { specs.read_well result ≡ specs.base64_value byte }
+{
+    match byte {
+        b'A'..=b'Z' => Ok(byte - b'A'),
+        b'a'..=b'z' => Ok(byte - b'a' + 26),
+        b'0'..=b'9' => Ok(byte - b'0' + 52),
+        b'+' => Ok(62),
+        b'/' => Ok(63),
+        _ => Err(DecodeError::InvalidByte(position, byte)),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // From RFC 4648, section 10.
+    #[test]
+    fn encodes_the_standards_examples() {
+        for (bytes, text) in [
+            ("", ""),
+            ("f", "Zg=="),
+            ("fo", "Zm8="),
+            ("foo", "Zm9v"),
+            ("foob", "Zm9vYg=="),
+            ("fooba", "Zm9vYmE="),
+            ("foobar", "Zm9vYmFy"),
+        ] {
+            assert_eq!(encode(bytes.as_bytes()), text);
+            assert_eq!(decode(text.as_bytes()), Ok(bytes.as_bytes().to_vec()));
+        }
+    }
+
+    #[test]
+    fn goes_both_ways() {
+        let bytes: Vec<u8> = (0..=255).rev().collect();
+
+        for length in 0..bytes.len() {
+            assert_eq!(decode(encode(&bytes[..length]).as_bytes()), Ok(bytes[..length].to_vec()));
+        }
+    }
+
+    #[test]
+    fn refuses_what_it_would_not_write() {
+        assert_eq!(decode(b"Zg"), Err(DecodeError::InvalidLength));
+        assert_eq!(decode(b"Zh=="), Err(DecodeError::UnusedBits));
+        assert_eq!(decode(b"Z=g="), Err(DecodeError::InvalidByte(1, b'=')));
+        assert_eq!(decode(b"===="), Err(DecodeError::InvalidByte(0, b'=')));
+        assert_eq!(decode(b"Zm9\n"), Err(DecodeError::InvalidByte(3, b'\n')));
+    }
+}

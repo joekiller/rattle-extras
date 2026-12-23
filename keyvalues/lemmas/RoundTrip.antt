@@ -1,0 +1,319 @@
+-- Reading a text that `write` gave gives the same document.
+--
+-- How: both ways go through the tree of keys. `written` gives the lines of the tree (`writes_lines`), those lines are cut into the
+-- tree's strings and braces (`scans_lines`), and those build the tree's entries (`builds_keys`).
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌≤◌
+from Rattle.keyvalues.specs.Document use
+    Built, Keys, Shaped, block, block_entry, build, built, end, flat, read, sized, text, text_entry, then
+from Rattle.keyvalues.specs.Lemmas.Nesting use sized_there
+from Rattle.keyvalues.specs.Tokens use State, Tokens, blank, escaped, quoted, scan, tokens
+from Rattle.keyvalues.specs.Writing use
+    any_quote, block_end, block_start, endings, ends_with, entry_lines, escape, has_quote, in_quotes, lines, tabs, text_line, unended, write,
+    written
+from Rattle.keyvalues.types use document-Entry as Entry
+from Rattle.keyvalues.types use tokens-Error as Error
+from Rattle.keyvalues.types use tokens-Token as Token
+from Rattle.keyvalues.types.tokens-Token use Close, Open, Text
+from RattleGenerated.Prelude use Err, Ok, Result, ⊤
+from native.Bool use eqb
+from native.List use length, length-append, replicate
+from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ---- One string
+
+-- What is written of one byte is read as that byte.
+one_byte_escaped : (c : ℕ) (so_far : List ℕ) (done : List Token) (rest : List ℕ)
+    → scan true (quoted so_far) done (cond (eqb c 34 || eqb c 92) [ 92 ] [] ++ (c ∷ rest))
+      ≡ scan true (quoted (so_far ++ [ c ])) done rest
+one_byte_escaped c so_far done rest = go (eqb c 34) (eqb c 92) refl refl
+  where
+    go : (is_quote is_slash : Bool) → eqb c 34 ≡ is_quote → eqb c 92 ≡ is_slash
+        → scan true (quoted so_far) done (cond (eqb c 34 || eqb c 92) [ 92 ] [] ++ (c ∷ rest))
+          ≡ scan true (quoted (so_far ++ [ c ])) done rest
+    go true _ quote _ = let is : c ≡ 34 = grind only (quote) in rw is refl
+    go false true _ slash = let is : c ≡ 92 = grind only (slash) in rw is refl
+    go false false quote slash =
+        let plain : scan true (quoted so_far) done (c ∷ rest) ≡ scan true (quoted (so_far ++ [ c ])) done rest =
+          rw (quote, slash) refl in
+        rw (quote, slash) plain
+
+scans_escaped : (string so_far : List ℕ) (done : List Token) (rest : List ℕ)
+    → scan true (quoted so_far) done (escape true string ++ 34 ∷ rest)
+      ≡ scan true blank (done ++ [ Text (so_far ++ string) ]) rest
+scans_escaped [] so_far done rest = ap (λ all. scan true blank (done ++ [ Text all ]) rest) (sym (append-nil so_far))
+scans_escaped (c ∷ string) so_far done rest = 
+    ap (scan true (quoted so_far) done)
+        (append_assoc (cond (eqb c 34 || eqb c 92) [ 92 ] []) (c ∷ escape true string) (34 ∷ rest))
+      ∙ one_byte_escaped c so_far done (escape true string ++ 34 ∷ rest)
+      ∙ scans_escaped string (so_far ++ [ c ]) done rest
+      ∙ ap (λ all. scan true blank (done ++ [ Text all ]) rest) (append_assoc so_far [ c ] string)
+
+scans_plain : (string so_far : List ℕ) (done : List Token) (rest : List ℕ) → has_quote string ≡ false
+    → scan false (quoted so_far) done (escape false string ++ 34 ∷ rest)
+      ≡ scan false blank (done ++ [ Text (so_far ++ string) ]) rest
+scans_plain [] so_far done rest _ = ap (λ all. scan false blank (done ++ [ Text all ]) rest) (sym (append-nil so_far))
+scans_plain (c ∷ string) so_far done rest clean =
+    let no : eqb c 34 ≡ false = grind only (clean) in
+    let later : has_quote string ≡ false = grind only (clean) in
+    rw no
+      (scans_plain string (so_far ++ [ c ]) done rest later
+        ∙ ap (λ all. scan false blank (done ++ [ Text all ]) rest) (append_assoc so_far [ c ] string))
+
+-- Without escapes, a string can have no quote in it.
+abbrev pub Writes : (escapes : Bool) → List ℕ → Type 0
+Writes true _ = ⊤
+Writes false string = has_quote string ≡ false
+
+pub scans_string : (escapes : Bool) (string : List ℕ) (done : List Token) (rest : List ℕ) → Writes escapes string
+    → scan escapes blank done (in_quotes escapes string ++ rest) ≡ scan escapes blank (done ++ [ Text string ]) rest
+scans_string true string done rest _ =
+    ap (scan true (quoted []) done) (append_assoc (escape true string) [ 34 ] rest) ∙ scans_escaped string [] done rest
+scans_string false string done rest clean =
+    ap (scan false (quoted []) done) (append_assoc (escape false string) [ 34 ] rest)
+      ∙ scans_plain string [] done rest clean
+
+-- ---- Lines
+
+pub scans_tabs : (escapes : Bool) (depth : ℕ) (done : List Token) (rest : List ℕ)
+    → scan escapes blank done (tabs depth ++ rest) ≡ scan escapes blank done rest
+unfolding replicate
+scans_tabs escapes zero done rest = refl
+scans_tabs escapes (suc depth) done rest = scans_tabs escapes depth done rest
+
+pub scans_text_line : (escapes : Bool) (depth : ℕ) (key value : List ℕ) (done : List Token) (rest : List ℕ)
+    → Writes escapes key → Writes escapes value
+    → scan escapes blank done (text_line escapes depth key value ++ rest)
+      ≡ scan escapes blank (done ++ [ Text key, Text value ]) rest
+scans_text_line escapes depth key value done rest key_writes value_writes =
+    let after = in_quotes escapes value ++ 10 ∷ rest in
+    ap (scan escapes blank done)
+        (append_assoc (tabs depth ++ in_quotes escapes key) (9 ∷ 9 ∷ (in_quotes escapes value ++ [ 10 ])) rest
+          ∙ append_assoc (tabs depth) (in_quotes escapes key) (9 ∷ 9 ∷ ((in_quotes escapes value ++ [ 10 ]) ++ rest))
+          ∙ ap (λ more. tabs depth ++ (in_quotes escapes key ++ 9 ∷ 9 ∷ more))
+              (append_assoc (in_quotes escapes value) [ 10 ] rest))
+      ∙ scans_tabs escapes depth done (in_quotes escapes key ++ 9 ∷ 9 ∷ after)
+      ∙ scans_string escapes key done (9 ∷ 9 ∷ after) key_writes
+      ∙ scans_string escapes value (done ++ [ Text key ]) (10 ∷ rest) value_writes
+      ∙ ap (λ all. scan escapes blank all rest) (append_assoc done [ Text key ] [ Text value ])
+
+pub scans_block_start : (escapes : Bool) (depth : ℕ) (key : List ℕ) (done : List Token) (rest : List ℕ)
+    → Writes escapes key
+    → scan escapes blank done (block_start escapes depth key ++ rest) ≡ scan escapes blank (done ++ [ Text key, Open ]) rest
+scans_block_start escapes depth key done rest key_writes =
+    let after = tabs depth ++ 123 ∷ 10 ∷ rest in
+    ap (scan escapes blank done)
+        (append_assoc (tabs depth ++ in_quotes escapes key) (10 ∷ (tabs depth ++ [ 123, 10 ])) rest
+          ∙ append_assoc (tabs depth) (in_quotes escapes key) (10 ∷ ((tabs depth ++ [ 123, 10 ]) ++ rest))
+          ∙ ap (λ more. tabs depth ++ (in_quotes escapes key ++ 10 ∷ more)) (append_assoc (tabs depth) [ 123, 10 ] rest))
+      ∙ scans_tabs escapes depth done (in_quotes escapes key ++ 10 ∷ after)
+      ∙ scans_string escapes key done (10 ∷ after) key_writes
+      ∙ scans_tabs escapes depth (done ++ [ Text key ]) (123 ∷ 10 ∷ rest)
+      ∙ ap (λ all. scan escapes blank all rest) (append_assoc done [ Text key ] [ Open ])
+
+pub scans_block_end : (escapes : Bool) (depth : ℕ) (done : List Token) (rest : List ℕ)
+    → scan escapes blank done (block_end depth ++ rest) ≡ scan escapes blank (done ++ [ Close ]) rest
+scans_block_end escapes depth done rest =
+    ap (scan escapes blank done) (append_assoc (tabs depth) [ 125, 10 ] rest)
+      ∙ scans_tabs escapes depth done (125 ∷ 10 ∷ rest)
+
+-- The strings and braces of some keys.
+abbrev pub tokens_of : Keys → List Token
+tokens_of end = []
+tokens_of (text key value rest) = [ Text key, Text value ] ++ tokens_of rest
+tokens_of (block key inside rest) = [ Text key, Open ] ++ (tokens_of inside ++ ([ Close ] ++ tokens_of rest))
+
+abbrev pub KeysWrite : (escapes : Bool) → Keys → Type 0
+KeysWrite _ end = ⊤
+KeysWrite escapes (text key value rest) = Writes escapes key × Writes escapes value × KeysWrite escapes rest
+KeysWrite escapes (block key inside rest) = Writes escapes key × KeysWrite escapes inside × KeysWrite escapes rest
+
+pub scans_lines : (escapes : Bool) (depth : ℕ) (keys : Keys) (done : List Token) (rest : List ℕ) → KeysWrite escapes keys
+    → scan escapes blank done (lines escapes depth keys ++ rest) ≡ scan escapes blank (done ++ tokens_of keys) rest
+scans_lines escapes depth end done rest _ = ap (λ all. scan escapes blank all rest) (sym (append-nil done))
+scans_lines escapes depth (text key value more) done rest (key_writes, value_writes, more_writes) =
+    ap (scan escapes blank done) (append_assoc (text_line escapes depth key value) (lines escapes depth more) rest)
+      ∙ scans_text_line escapes depth key value done (lines escapes depth more ++ rest) key_writes value_writes
+      ∙ scans_lines escapes depth more (done ++ [ Text key, Text value ]) rest more_writes
+      ∙ ap (λ all. scan escapes blank all rest) (append_assoc done [ Text key, Text value ] (tokens_of more))
+scans_lines escapes depth (block key inside more) done rest (key_writes, inside_writes, more_writes) =
+    let start = block_start escapes depth key in
+    let middle = lines escapes (suc depth) inside in
+    let last = lines escapes depth more in
+    let opened = done ++ [ Text key, Open ] in
+    let filled = opened ++ tokens_of inside in
+    ap (scan escapes blank done)
+        (append_assoc ((start ++ middle) ++ block_end depth) last rest
+          ∙ append_assoc (start ++ middle) (block_end depth) (last ++ rest)
+          ∙ append_assoc start middle (block_end depth ++ (last ++ rest)))
+      ∙ scans_block_start escapes depth key done (middle ++ (block_end depth ++ (last ++ rest))) key_writes
+      ∙ scans_lines escapes (suc depth) inside opened (block_end depth ++ (last ++ rest)) inside_writes
+      ∙ scans_block_end escapes depth filled (last ++ rest)
+      ∙ scans_lines escapes depth more (filled ++ [ Close ]) rest more_writes
+      ∙ ap (λ all. scan escapes blank all rest)
+          (append_assoc filled [ Close ] (tokens_of more)
+            ∙ append_assoc opened (tokens_of inside) ([ Close ] ++ tokens_of more)
+            ∙ append_assoc done [ Text key, Open ] (tokens_of inside ++ ([ Close ] ++ tokens_of more)))
+
+-- ---- Building
+
+-- What was built, with some keys behind it.
+abbrev pub with_keys : Keys → Built → Built
+with_keys keys so_far = record { entries = so_far.entries ++ flat keys; opened = so_far.opened }
+
+pub builds_keys : (keys : Keys) (so_far : Built) (rest : List Token)
+    → build none so_far (tokens_of keys ++ rest) ≡ build none (with_keys keys so_far) rest
+builds_keys end so_far rest =
+    ap (λ entries. build none (record { entries = entries; opened = so_far.opened }) rest) (sym (append-nil so_far.entries))
+builds_keys (text key value more) so_far rest =
+    builds_keys more (with_keys (text key value end) so_far) rest
+      ∙ ap (λ entries. build none (record { entries = entries; opened = so_far.opened }) rest)
+          (append_assoc so_far.entries [ text_entry key value ] (flat more))
+builds_keys (block key inside more) so_far rest =
+    let before = so_far.entries in
+    let filled = (before ++ [ block_entry key 0 ]) ++ flat inside in
+    let at = λ (entries : List Entry). build none (record { entries = entries; opened = so_far.opened }) in
+    let count : length filled - length before - 1 ≡ length (flat inside) =
+      let one = length-append before (block_entry key 0 ∷ flat inside) in
+      let two = ap length (append_assoc before [ block_entry key 0 ] (flat inside)) in
+      omega only (one, two) in
+    let closes : sized (length before) (length filled - length before - 1) filled
+        ≡ before ++ block_entry key (length (flat inside)) ∷ flat inside =
+      ap (λ n. sized (length before) n filled) count
+        ∙ ap (sized (length before) (length (flat inside))) (append_assoc before [ block_entry key 0 ] (flat inside))
+        ∙ sized_there before (block_entry key 0) (flat inside) (length (flat inside)) in
+    ap (build none so_far) (append_assoc [ Text key, Open ] (tokens_of inside ++ ([ Close ] ++ tokens_of more)) rest)
+      ∙ ap (build none (record { entries = before ++ [ block_entry key 0 ]; opened = length before ∷ so_far.opened }))
+          (append_assoc (tokens_of inside) ([ Close ] ++ tokens_of more) rest)
+      ∙ builds_keys inside (record { entries = before ++ [ block_entry key 0 ]; opened = length before ∷ so_far.opened })
+          ([ Close ] ++ (tokens_of more ++ rest))
+      ∙ ap (λ entries. at entries (tokens_of more ++ rest)) closes
+      ∙ builds_keys more
+          (record { entries = before ++ block_entry key (length (flat inside)) ∷ flat inside; opened = so_far.opened }) rest
+      ∙ ap (λ entries. at entries rest)
+          (append_assoc before (block_entry key (length (flat inside)) ∷ flat inside) (flat more))
+
+-- ---- Writing
+
+-- The innermost open block ends when at most this many entries are left.
+abbrev pub EndsWithin : (ends : List ℕ) (left : ℕ) → Type 0
+EndsWithin [] _ = ⊤
+EndsWithin (last ∷ _) left = last ≤ left
+
+none_end : (ends : List ℕ) (rest left : ℕ) → EndsWithin ends rest → rest ≤ left
+    → (endings (suc left) ends ≡ []) × (unended (suc left) ends ≡ ends)
+none_end [] rest left _ _ = (refl, refl)
+none_end (last ∷ ends) rest left within fewer =
+    let differ : eqb last (suc left) ≡ false = grind only (within, fewer) in
+    ( ap (λ is. cond is (block_end (length ends) ++ endings (suc left) ends) []) differ,
+      ap (λ is. cond is (unended (suc left) ends) (last ∷ ends)) differ )
+
+-- An entry where no block ends.
+one_entry : (escapes : Bool) (entry : Entry) (after rest : List Entry) (ends : List ℕ)
+    → EndsWithin ends (length rest) → length rest ≤ length after
+    → written escapes (entry ∷ after) ends
+      ≡ entry_lines escapes (length ends) entry.key entry.value
+        ++ written escapes after (ends_with entry.value (length after) ends)
+one_entry escapes entry after rest ends within fewer =
+    let (nothing, still) = none_end ends (length rest) (length after) within fewer in
+    let line : List ℕ → List ℕ → List ℕ = λ gone now.
+      (gone ++ entry_lines escapes (length now) entry.key entry.value)
+        ++ written escapes after (ends_with entry.value (length after) now) in
+    ap (λ gone. line gone (unended (suc (length after)) ends)) nothing ∙ ap (line []) still
+
+-- A block that ends now is ended before anything else is written.
+ends_first : (escapes : Bool) (entries : List Entry) (ends : List ℕ)
+    → written escapes entries (length entries ∷ ends) ≡ block_end (length ends) ++ written escapes entries ends
+ends_first escapes [] ends = refl
+ends_first escapes (entry ∷ rest) ends =
+    let now : eqb (suc (length rest)) (suc (length rest)) ≡ true = grind in
+    rw now (simp append_assoc)
+
+pub writes_lines : (escapes : Bool) (keys : Keys) (rest : List Entry) (ends : List ℕ) → EndsWithin ends (length rest)
+    → written escapes (flat keys ++ rest) ends ≡ lines escapes (length ends) keys ++ written escapes rest ends
+writes_lines escapes end rest ends _ = refl
+writes_lines escapes (text key value more) rest ends within =
+    let line = text_line escapes (length ends) key value in
+    let fewer : length rest ≤ length (flat more ++ rest) = omega only (length-append (flat more) rest) in
+    one_entry escapes (text_entry key value) (flat more ++ rest) rest ends within fewer
+      ∙ ap (λ after. line ++ after) (writes_lines escapes more rest ends within)
+      ∙ sym (append_assoc line (lines escapes (length ends) more) (written escapes rest ends))
+writes_lines escapes (block key inside more) rest ends within =
+    let later = flat more ++ rest in
+    let start = block_start escapes (length ends) key in
+    let middle = lines escapes (suc (length ends)) inside in
+    let last = lines escapes (length ends) more in
+    let one = length-append (flat inside) later in
+    let two = length-append (flat more) rest in
+    let fewer : length rest ≤ length (flat inside ++ later) = omega only (one, two) in
+    let count : length (flat inside ++ later) - length (flat inside) ≡ length later = omega only (one) in
+    let same : length later ≤ length later = omega in
+    ap (λ after. written escapes (block_entry key (length (flat inside)) ∷ after) ends)
+        (append_assoc (flat inside) (flat more) rest)
+      ∙ one_entry escapes (block_entry key (length (flat inside))) (flat inside ++ later) rest ends within fewer
+      ∙ ap (λ n. start ++ written escapes (flat inside ++ later) (n ∷ ends)) count
+      ∙ ap (λ after. start ++ after) (writes_lines escapes inside later (length later ∷ ends) same)
+      ∙ ap (λ after. start ++ (middle ++ after)) (ends_first escapes later ends)
+      ∙ ap (λ after. start ++ (middle ++ (block_end (length ends) ++ after))) (writes_lines escapes more rest ends within)
+      ∙ simp append_assoc
+
+-- ---- All together
+
+pub either : (a b : Bool) → (a || b) ≡ false → (a ≡ false) × (b ≡ false)
+either a b neither = (grind only (neither), grind only (neither))
+
+pub any_quote-append : (front back : List Entry) → any_quote (front ++ back) ≡ (any_quote front || any_quote back)
+any_quote-append [] back = refl
+any_quote-append (entry ∷ front) back = grind only (any_quote-append front back)
+
+keys_write : (keys : Keys) → any_quote (flat keys) ≡ false → KeysWrite false keys
+keys_write end _ = tt
+keys_write (text key value rest) clean =
+    let (key_is, others) = either _ _ clean in
+    let (value_is, rest_is) = either _ _ others in
+    (key_is, value_is, keys_write rest rest_is)
+keys_write (block key inside rest) clean =
+    let (key_is, others) = either _ _ clean in
+    let (inside_is, rest_is) = either _ _ (sym (any_quote-append (flat inside) (flat rest)) ∙ others) in
+    (key_is, keys_write inside inside_is, keys_write rest rest_is)
+
+escaped_keys_write : (keys : Keys) → KeysWrite true keys
+escaped_keys_write end = tt
+escaped_keys_write (text key value rest) = (tt, tt, escaped_keys_write rest)
+escaped_keys_write (block key inside rest) = (tt, escaped_keys_write inside, escaped_keys_write rest)
+
+pub reads_lines : (escapes : Bool) (keys : Keys) → KeysWrite escapes keys
+    → read escapes (written escapes (flat keys) []) ≡ Ok (flat keys)
+reads_lines escapes keys writes =
+    let is_written : written escapes (flat keys) [] ≡ lines escapes 0 keys ++ [] =
+      ap (λ entries. written escapes entries []) (sym (append-nil (flat keys))) ∙ writes_lines escapes keys [] [] tt in
+    let is_cut : tokens escapes (written escapes (flat keys) []) ≡ Ok (tokens_of keys) =
+      ap (tokens escapes) is_written ∙ scans_lines escapes 0 keys [] [] writes in
+    ap (λ found. then found (build none (built [] []))) is_cut
+      ∙ ap (build none (built [] [])) (sym (append-nil (tokens_of keys)))
+      ∙ builds_keys keys (built [] []) []
+
+-- What `write` gives, `parse` reads as the same document. Every document is `Shaped`.
+pub reads_back : (escapes : Bool) {entries : List Entry} {bytes : List ℕ} → Shaped entries
+    → write escapes entries ≡ some bytes → read escapes bytes ≡ Ok entries
+reads_back true {entries} {bytes} (keys, are) is =
+    let same : written true entries [] ≡ bytes = grind only (is) in
+    ap (read true) (sym same)
+      ∙ ap (λ list. read true (written true list [])) are
+      ∙ reads_lines true keys (escaped_keys_write keys)
+      ∙ ap Ok (sym are)
+reads_back false {entries} {bytes} (keys, are) is = go (any_quote entries) refl is
+  where
+    go : (quotes : Bool) → any_quote entries ≡ quotes
+        → cond quotes none (some (written false entries [])) ≡ some bytes → read false bytes ≡ Ok entries
+    go true _ nothing = absurd (grind only (nothing))
+    go false clean same =
+        let bytes_are : written false entries [] ≡ bytes = grind only (same) in
+        ap (read false) (sym bytes_are)
+          ∙ ap (λ list. read false (written false list [])) are
+          ∙ reads_lines false keys (keys_write keys (ap any_quote (sym are) ∙ clean))
+          ∙ ap Ok (sym are)

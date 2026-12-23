@@ -1,0 +1,53 @@
+-- Finding keys in a list of entries finds them in the tree.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_next
+from Rattle.keyvalues.specs use Keys, block, end, flat, lowered, same_key, text
+from Rattle.keyvalues.types use document-Entry as Entry
+from Rattle.keyvalues.types.document-Value use Block, Text
+from native.Bool use eqb
+from native.List use drop, drop_left, get_elem?, length, take, take_left
+from std.Bool use false, true, ◌&&◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use ◌≢◌
+from std.Option use some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub other_length : (a b : List ℕ) → length a ≢ length b → false ≡ same_key a b
+other_length [] [] differ = absurd (differ refl)
+other_length [] (_ ∷ _) _ = refl
+other_length (_ ∷ _) [] _ = refl
+other_length (a ∷ more) (b ∷ others) differ =
+    let later : length more ≢ length others = λ same. differ (ap suc same) in
+    let no = other_length more others later in
+    grind only (no)
+
+pub next_byte : (a b : List ℕ) (i : ℕ) {x y : ℕ} → get_elem? a i ≡ some x → get_elem? b i ≡ some y
+    → same_key (drop i a) (drop i b)
+      ≡ (eqb (lowered x) (lowered y) && same_key (drop (i + 1) a) (drop (i + 1) b))
+next_byte a b i {x} {y} at_a at_b =
+    ap (λ left. same_key left (drop i b)) (drop_next a i at_a)
+      ∙ ap (same_key (x ∷ drop (i + 1) a)) (drop_next b i at_b)
+
+pub first_text : (keys : Keys) {entry : Entry} {rest : List Entry} {value : List ℕ}
+    → entry ∷ rest ≡ flat keys → entry.value ≡ Text value
+    → (left : Keys) × (keys ≡ text entry.key value left) × (rest ≡ flat left)
+first_text end are is = absurd (grind only (are))
+first_text (text key value left) are is = (left, grind only (are, is), grind only (are))
+first_text (block key inside left) are is = absurd (grind only (are, is))
+
+pub first_block : (keys : Keys) {entry : Entry} {rest : List Entry} {count : ℕ}
+    → entry ∷ rest ≡ flat keys → entry.value ≡ Block count
+    → (inside : Keys) × (left : Keys)
+      × (keys ≡ block entry.key inside left) × (take count rest ≡ flat inside) × (drop count rest ≡ flat left)
+first_block end are is = absurd (grind only (are))
+first_block (text key value left) are is = absurd (grind only (are, is))
+first_block (block key inside left) {entry} {rest} {count} are is =
+    let same_name : entry.key ≡ key = grind only (are) in
+    let after : rest ≡ flat inside ++ flat left = grind only (are) in
+    let counted : count ≡ length (flat inside) = grind only (are, is) in
+    ( inside,
+      left,
+      ap (λ name. block name inside left) (sym same_name),
+      ap (λ n. take n rest) counted ∙ ap (take (length (flat inside))) after ∙ take_left (flat inside) (flat left),
+      ap (λ n. drop n rest) counted ∙ ap (drop (length (flat inside))) after ∙ drop_left (flat inside) (flat left) )

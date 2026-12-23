@@ -1,0 +1,123 @@
+//! Writes a document the way that the game does. `specs/Writing.antt` says how.
+
+#![dialect(Rust)]
+
+use crate::document::{Document, Entry, Value};
+
+impl Document {
+    /// The document as a text that [`parse`](crate::parse) reads as the same document, if it gets the same `escapes`.
+    ///
+    /// `None` if a string has a quote in it and `escapes` is off, since no text says that. What `parse` read without escapes never
+    /// has one, and with escapes there is always a text.
+    ///
+    /// Flow: the entries come in order. `ends` has one number for each block that is open: how many entries are left when it
+    /// ends. So before each entry, the blocks that ended get their `}`.
+    #[total]
+    pub fn write(&self, escapes: bool) -> Option<Vec<u8>>
+        ensures { result ≡ specs.write escapes self.now.entries }
+    {
+        if !escapes && has_quote(&self.entries) {
+            return None;
+        }
+
+        let mut text = Vec::new();
+        let mut ends = Vec::new();
+        let mut left = self.entries.len();
+
+        for entry in &self.entries {
+            end_blocks(&mut text, &mut ends, left);
+            left -= 1;
+            indent(&mut text, ends.len());
+            quote(&mut text, &entry.key, escapes);
+            match &entry.value {
+                Value::Text(value) => {
+                    text.push(b'\t');
+                    text.push(b'\t');
+                    quote(&mut text, value, escapes);
+                    text.push(b'\n');
+                }
+                Value::Block(inside) => {
+                    text.push(b'\n');
+                    indent(&mut text, ends.len());
+                    text.push(b'{');
+                    text.push(b'\n');
+                    ends.push(left.saturating_sub(*inside));
+                }
+            }
+        }
+        end_blocks(&mut text, &mut ends, 0);
+        Some(text)
+    }
+}
+
+/// Whether a key or a string has a quote in it.
+#[total]
+fn has_quote(entries: &[Entry]) -> bool
+    ensures { result ≡ specs.any_quote entries.now }
+{
+    for entry in entries {
+        if contains_quote(&entry.key) {
+            return true;
+        }
+        if let Value::Text(value) = &entry.value {
+            if contains_quote(value) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+#[total]
+fn contains_quote(string: &[u8]) -> bool
+    ensures { result ≡ specs.has_quote string.now }
+{
+    for &byte in string {
+        if byte == b'"' {
+            return true;
+        }
+    }
+    false
+}
+
+/// Ends each block that ends when this many entries are left.
+#[total]
+fn end_blocks(text: &mut Vec<u8>, ends: &mut Vec<usize>, left: usize)
+    ensures written { text.new ≡ text.old ++ specs.endings left (specs.backwards ends.old) }
+    ensures still_open { specs.backwards ends.new ≡ specs.unended left (specs.backwards ends.old) }
+{
+    while let Some(end) = ends.pop() {
+        if end != left {
+            ends.push(end);
+            return;
+        }
+        indent(text, ends.len());
+        text.push(b'}');
+        text.push(b'\n');
+    }
+}
+
+/// One tab for each block around a line.
+#[total]
+fn indent(text: &mut Vec<u8>, depth: usize)
+    ensures { text.new ≡ text.old ++ specs.tabs depth }
+{
+    for _tab in 0..depth {
+        text.push(b'\t');
+    }
+}
+
+/// Adds a string in quotes. With `escapes`, a quote and a backslash get a backslash in front.
+#[total]
+fn quote(text: &mut Vec<u8>, string: &[u8], escapes: bool)
+    ensures { text.new ≡ text.old ++ specs.in_quotes escapes string.now }
+{
+    text.push(b'"');
+    for &byte in string {
+        if escapes && (byte == b'"' || byte == b'\\') {
+            text.push(b'\\');
+        }
+        text.push(byte);
+    }
+    text.push(b'"');
+}

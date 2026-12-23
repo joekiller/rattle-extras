@@ -1,0 +1,83 @@
+-- Adding to a document, and ending a block, keep it the list of some keys.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use with_last
+from Rattle.keyvalues.specs.Document use
+    Keys, Nested, Shaped, backwards, block, block_entry, end, flat, sized, text, text_entry
+from Rattle.keyvalues.types use document-Entry as Entry
+from Rattle.keyvalues.types.document-Value use Block
+from native.List use get_elem?, length, length-append, set, take
+from std.List use List, [], append-nil, append_assoc, reverse, reverse-append, ◌++◌, ◌∷◌
+from std.Option use some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- Two lists of keys, one after the other.
+abbrev pub join : Keys → Keys → Keys
+join end more = more
+join (text key value rest) more = text key value (join rest more)
+join (block key inside rest) more = block key inside (join rest more)
+
+pub flat-join : (keys more : Keys) → flat (join keys more) ≡ flat keys ++ flat more
+flat-join end more = refl
+flat-join (text key value rest) more = ap (λ after. text_entry key value ∷ after) (flat-join rest more)
+flat-join (block key inside rest) more =
+    ap (λ after. block_entry key (length (flat inside)) ∷ after)
+      (ap (λ after. flat inside ++ after) (flat-join rest more)
+        ∙ sym (append_assoc (flat inside) (flat rest) (flat more)))
+
+pub nested_more : {entries : List Entry} (opened : List ℕ) (more : Keys)
+    → Nested entries opened → Nested (entries ++ flat more) opened
+nested_more [] more (keys, are) = (join keys more, ap (λ front. front ++ flat more) are ∙ sym (flat-join keys more))
+nested_more (start ∷ opened) more (before, key, inside, are, long, nested) =
+    ( before,
+      key,
+      join inside more,
+      ap (λ front. front ++ flat more) are
+        ∙ append_assoc before (block_entry key 0 ∷ flat inside) (flat more)
+        ∙ ap (λ after. before ++ block_entry key 0 ∷ after) (sym (flat-join inside more)),
+      long,
+      nested )
+
+-- The last number is the first one backwards.
+pub backwards_last : (list : List ℕ) (last : ℕ) → backwards (list ++ [ last ]) ≡ last ∷ backwards list
+backwards_last list last = reverse-append list [ last ]
+
+pub popped : (list : List ℕ) {last : ℕ} → get_elem? list (length list - 1) ≡ some last
+    → backwards list ≡ last ∷ backwards (take (length list - 1) list)
+popped list {last} found =
+    ap backwards (with_last list (length list - 1) omega found) ∙ backwards_last (take (length list - 1) list) last
+
+-- ---- Ending a block
+
+pub sized_there : (before : List Entry) (entry : Entry) (after : List Entry) (inside : ℕ)
+    → sized (length before) inside (before ++ entry ∷ after) ≡ before ++ block_entry entry.key inside ∷ after
+sized_there [] entry after inside = refl
+sized_there (first ∷ before) entry after inside = ap (λ rest. first ∷ rest) (sized_there before entry after inside)
+
+pub sized-is-set : (entries : List Entry) (start inside : ℕ) {entry : Entry} → get_elem? entries start ≡ some entry
+    → set entries start (block_entry entry.key inside) ≡ sized start inside entries
+sized-is-set [] start inside found = grind only (found)
+sized-is-set (first ∷ rest) zero inside found = grind only (found)
+sized-is-set (first ∷ rest) (suc start) inside found =
+    ap (λ after. first ∷ after) (sized-is-set rest start inside found)
+
+pub starts_inside : {entries : List Entry} {start : ℕ} (opened : List ℕ) → Nested entries (start ∷ opened)
+    → start < length entries
+starts_inside {entries} {start} opened (before, key, inside, are, long, nested) =
+    let sum = length-append before (block_entry key 0 ∷ flat inside) in
+    let all = ap length are in
+    omega
+
+pub nested_closed : {entries : List Entry} {start : ℕ} (opened : List ℕ) → Nested entries (start ∷ opened)
+    → Nested (sized start (length entries - start - 1) entries) opened
+nested_closed {entries} {start} opened (before, key, inside, are, long, nested) =
+    let sum = length-append before (block_entry key 0 ∷ flat inside) in
+    let all = ap length are in
+    let counted : length entries - start - 1 ≡ length (flat inside) = omega in
+    let now : before ++ flat (block key inside end) ≡ sized start (length entries - start - 1) entries =
+      ap (λ after. before ++ block_entry key (length (flat inside)) ∷ after) (append-nil (flat inside))
+        ∙ sym (sized_there before (block_entry key 0) (flat inside) (length (flat inside)))
+        ∙ ap (λ n. sized n (length (flat inside)) (before ++ block_entry key 0 ∷ flat inside)) long
+        ∙ ap (sized start (length (flat inside))) (sym are)
+        ∙ ap (λ n. sized start n entries) (sym counted) in
+    subst (λ list. Nested list opened) now (nested_more opened (block key inside end) nested)

@@ -1,0 +1,91 @@
+-- Each step of writing adds what the spec says comes next.
+
+from Prim.Native.Nat use suc, ℕ, ◌+◌, ◌-◌, ◌<◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use with_last
+from Rattle.keyvalues.specs use
+    backwards, block_end, block_start, endings, ends_with, entry_lines, in_quotes, tabs, text_line, unended, written
+from Rattle.keyvalues.specs.Lemmas.Nesting use backwards_last, popped
+from Rattle.keyvalues.types use document-Entry as Entry
+from Rattle.keyvalues.types use document-Value as Value
+from Rattle.keyvalues.types.document-Value use Block, Text
+from native.Bool use eqb
+from native.List use get_elem?, length, length-reverse, replicate, take
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], append_assoc, ◌++◌, ◌∷◌
+from std.Logic use ◌≢◌
+from std.Option use some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub one_tab_less : (depth i : ℕ) → i < depth → 9 ∷ tabs (depth - (i + 1)) ≡ tabs (depth - i)
+unfolding replicate
+one_tab_less depth i less =
+    let more : suc (depth - (i + 1)) ≡ depth - i = omega in
+    ap tabs more
+
+same : (n : ℕ) → eqb n n ≡ true
+same n = grind
+
+other : (a b : ℕ) → a ≢ b → eqb a b ≡ false
+other a b differ = grind
+
+-- The innermost block ends here.
+pub one_ends : (ends rest : List ℕ) (left : ℕ) → get_elem? ends (length ends - 1) ≡ some left
+    → rest ≡ take (length ends - 1) ends
+    → (endings left (backwards ends) ≡ block_end (length rest) ++ endings left (backwards rest))
+      × (unended left (backwards ends) ≡ unended left (backwards rest))
+one_ends ends rest left found is_rest =
+    let list : backwards ends ≡ left ∷ backwards rest =
+      popped ends found ∙ ap (λ others. left ∷ backwards others) (sym is_rest) in
+    ( ap (endings left) list
+        ∙ ap (λ is. cond is (block_end (length (backwards rest)) ++ endings left (backwards rest)) []) (same left)
+        ∙ ap (λ n. block_end n ++ endings left (backwards rest)) (length-reverse rest),
+      ap (unended left) list
+        ∙ ap (λ is. cond is (unended left (backwards rest)) (left ∷ backwards rest)) (same left) )
+
+-- It doesn't, so it goes back.
+pub none_ends : (ends rest now : List ℕ) (left last : ℕ) → get_elem? ends (length ends - 1) ≡ some last
+    → last ≢ left → rest ≡ take (length ends - 1) ends → now ≡ rest ++ [ last ]
+    → (endings left (backwards ends) ≡ []) × (backwards now ≡ unended left (backwards ends))
+none_ends ends rest now left last found differ is_rest is_now =
+    let list : backwards ends ≡ last ∷ backwards rest =
+      popped ends found ∙ ap (λ others. last ∷ backwards others) (sym is_rest) in
+    ( ap (endings left) list
+        ∙ ap (λ is. cond is (block_end (length (backwards rest)) ++ endings left (backwards rest)) []) (other last left differ),
+      ap backwards is_now ∙ backwards_last rest last
+        ∙ sym
+            (ap (unended left) list
+              ∙ ap (λ is. cond is (unended left (backwards rest)) (last ∷ backwards rest)) (other last left differ)) )
+
+-- One entry, after the blocks that end before it.
+pub entry_written : (escapes : Bool) (entry : Entry) (rest : List Entry) (before ended after ends still : List ℕ) (left : ℕ)
+    → left ≡ suc (length rest)
+    → ended ≡ before ++ endings left (backwards ends)
+    → backwards still ≡ unended left (backwards ends)
+    → after ≡ ended ++ entry_lines escapes (length still) entry.key entry.value
+    → after ++ written escapes rest (ends_with entry.value (length rest) (backwards still))
+      ≡ before ++ written escapes (entry ∷ rest) (backwards ends)
+entry_written escapes entry rest before ended after ends still left count is_ended is_still is_after =
+    let next : List ℕ → List ℕ = λ others. written escapes rest (ends_with entry.value (length rest) others) in
+    let line : ℕ → List ℕ = λ depth. entry_lines escapes depth entry.key entry.value in
+    let gone = endings (suc (length rest)) (backwards ends) in
+    let open_now = unended (suc (length rest)) (backwards ends) in
+    let now : backwards still ≡ open_now = is_still ∙ ap (λ n. unended n (backwards ends)) count in
+    let depth : length still ≡ length open_now = sym (length-reverse still) ∙ ap length now in
+    ap (λ text. text ++ next (backwards still))
+        (is_after ∙ ap (λ text. text ++ line (length still)) (is_ended ∙ ap (λ n. before ++ endings n (backwards ends)) count))
+      ∙ ap (λ n. ((before ++ gone) ++ line n) ++ next (backwards still)) depth
+      ∙ ap (λ others. ((before ++ gone) ++ line (length open_now)) ++ next others) now
+      ∙ append_assoc (before ++ gone) (line (length open_now)) (next open_now)
+      ∙ append_assoc before gone (line (length open_now) ++ next open_now)
+      ∙ ap (λ after. before ++ after) (sym (append_assoc gone (line (length open_now)) (next open_now)))
+
+-- The pushes of a line, one after another, are the line.
+pub text_added : (escapes : Bool) (ended key value : List ℕ) (depth : ℕ)
+    → ((((((ended ++ tabs depth) ++ in_quotes escapes key) ++ [ 9 ]) ++ [ 9 ]) ++ in_quotes escapes value) ++ [ 10 ])
+      ≡ ended ++ text_line escapes depth key value
+text_added escapes ended key value depth = simp append_assoc
+
+pub block_added : (escapes : Bool) (ended key : List ℕ) (depth : ℕ)
+    → (((((ended ++ tabs depth) ++ in_quotes escapes key) ++ [ 10 ]) ++ tabs depth) ++ [ 123 ]) ++ [ 10 ]
+      ≡ ended ++ block_start escapes depth key
+block_added escapes ended key depth = simp append_assoc

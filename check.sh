@@ -37,3 +37,4 @@ check() {
 check op_ex
 check repr_enum
 check digest
+check keyvalues

@@ -1,0 +1,13 @@
+-- What the contracts of this crate mean. `Tokens` says how a text is cut into strings and braces, and `Document` what those
+-- say. A byte is a number below 256, and text is its bytes.
+
+pub mod Document
+pub mod Finding
+pub mod Lemmas
+pub mod Tokens
+pub mod Writing
+
+pub from Document use *
+pub from Finding use *
+pub from Tokens use *
+pub from Writing use *

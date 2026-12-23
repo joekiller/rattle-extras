@@ -1,0 +1,100 @@
+-- How a text is cut into strings and braces, after `KeyValues::ReadToken` in Valve's `tier1/KeyValues.cpp`.
+
+from Prim.Native.Nat use ℕ
+from Rattle.keyvalues.types.tokens-Token use Close
+from Rattle.keyvalues.types.tokens-Error use Condition
+from Rattle.keyvalues.types use tokens-Error as Error
+from Rattle.keyvalues.types.tokens-Token use Open
+from Rattle.keyvalues.types.tokens-Token use Text
+from Rattle.keyvalues.types use tokens-Token as Token
+from Rattle.keyvalues.types.tokens-Error use UnclosedQuote
+from RattleGenerated.Prelude use Err, Ok, Result
+from native.Bool use eqb, leb
+from std.Bool use Bool, cond, false, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use Option, none, some
+
+-- What C's `isspace` calls a space: 32, and tab, line feed, vertical tab, form feed and carriage return.
+abbrev pub is_space : ℕ → Bool
+is_space c = eqb c 32 || (leb 9 c && leb c 13)
+
+-- A zero, a quote, a brace or a space.
+abbrev pub ends_word : ℕ → Bool
+ends_word c = eqb c 0 || (eqb c 34 || (eqb c 123 || (eqb c 125 || is_space c)))
+
+-- Whether a word has a `[` and a `]` behind it, as `[$WIN32]` does. `opened` says whether the `[` came already.
+abbrev pub is_condition : (opened : Bool) → List ℕ → Bool
+is_condition _ [] = false
+is_condition opened (c ∷ rest) =
+    cond (eqb c 91) (is_condition true rest) (cond (eqb c 93 && opened) true (is_condition opened rest))
+
+-- What a byte means after a backslash: `n t v b r f a`, and `\ ? ' "` mean themselves.
+abbrev pub unescaped : ℕ → Option ℕ
+unescaped c =
+    cond (eqb c 110) (some 10)
+      (cond (eqb c 116) (some 9)
+        (cond (eqb c 118) (some 11)
+          (cond (eqb c 98) (some 8)
+            (cond (eqb c 114) (some 13)
+              (cond (eqb c 102) (some 12)
+                (cond (eqb c 97) (some 7)
+                  (cond (eqb c 92 || (eqb c 63 || (eqb c 39 || eqb c 34))) (some c) none)))))))
+
+-- What a backslash and the byte behind it add to a string. Where the pair means nothing, both stay.
+abbrev pub pair_means : ℕ → List ℕ
+pair_means c = go c (unescaped c)
+  where
+    go : ℕ → Option ℕ → List ℕ
+    go _ (some meant) = [ meant ]
+    go c none = [ 92, c ]
+
+-- What the bytes so far leave open, with the word or the string so far.
+pub data State : Type 0 where
+  blank : State
+  slash : State
+  comment : State
+  word : List ℕ → State
+  quoted : List ℕ → State
+  escaped : List ℕ → State
+
+abbrev pub Tokens : Type 0
+Tokens = Result (List Token) Error
+
+-- A word that ended. A condition is refused.
+abbrev pub with_word : List ℕ → List Token → (List Token → Tokens) → Tokens
+with_word text done next = cond (is_condition false text) (Err Condition) (next (done ++ [ Text text ]))
+
+-- One byte where nothing is open. `next` reads what follows, and a zero ends the text.
+abbrev pub start : (next : State → List Token → Tokens) → List Token → ℕ → Tokens
+start next done c =
+    cond (eqb c 0) (Ok done)
+      (cond (eqb c 34) (next (quoted []) done)
+        (cond (eqb c 123) (next blank (done ++ [ Open ]))
+          (cond (eqb c 125) (next blank (done ++ [ Close ]))
+            (cond (eqb c 47) (next slash done) (cond (is_space c) (next blank done) (next (word [ c ]) done))))))
+
+-- One byte in a word, which counts for itself if it ends the word.
+abbrev pub in_word : (next : State → List Token → Tokens) → List ℕ → List Token → ℕ → Tokens
+in_word next text done c =
+    cond (ends_word c) (with_word text done (λ now. start next now c)) (next (word (text ++ [ c ])) done)
+
+-- The tokens of a text, of which `done` are read and the bytes of the list are left.
+abbrev pub scan : (escapes : Bool) → State → List Token → List ℕ → Tokens
+scan _ blank done [] = Ok done
+scan _ comment done [] = Ok done
+scan _ slash done [] = Ok (done ++ [ Text [ 47 ] ])
+scan _ (word text) done [] = with_word text done Ok
+scan _ (quoted _) _ [] = Err UnclosedQuote
+scan _ (escaped _) _ [] = Err UnclosedQuote
+scan escapes blank done (c ∷ rest) = start (λ state now. scan escapes state now rest) done c
+scan escapes slash done (c ∷ rest) =
+    cond (eqb c 47) (scan escapes comment done rest) (in_word (λ state now. scan escapes state now rest) [ 47 ] done c)
+scan escapes comment done (c ∷ rest) = cond (eqb c 10) (scan escapes blank done rest) (scan escapes comment done rest)
+scan escapes (word text) done (c ∷ rest) = in_word (λ state now. scan escapes state now rest) text done c
+scan escapes (quoted text) done (c ∷ rest) =
+    cond (eqb c 34) (scan escapes blank (done ++ [ Text text ]) rest)
+      (cond (escapes && eqb c 92) (scan escapes (escaped text) done rest) (scan escapes (quoted (text ++ [ c ])) done rest))
+scan escapes (escaped text) done (c ∷ rest) = scan escapes (quoted (text ++ pair_means c)) done rest
+
+abbrev pub tokens : (escapes : Bool) → List ℕ → Tokens
+tokens escapes text = scan escapes blank [] text

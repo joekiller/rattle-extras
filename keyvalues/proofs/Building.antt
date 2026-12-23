@@ -1,0 +1,46 @@
+-- What ending a block does to the vectors of a `Builder`.
+
+from Prim.Native.Nat use ℕ, ◌-◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use is_nil
+from Rattle.keyvalues.specs use Built, Nested, backwards, block_entry, built, closed, flat, sized
+from Rattle.keyvalues.specs.Lemmas.Nesting use nested_closed, popped, sized-is-set, starts_inside
+from Rattle.keyvalues.types use document-Entry as Entry
+from Rattle.keyvalues.types use tokens-Error as Error
+from Rattle.keyvalues.types.tokens-Error use UnopenedBlock
+from RattleGenerated.Prelude use Err, Ok, Result
+from native.List use get_elem?, length, set, take
+from std.List use List, [], ◌∷◌
+from std.Option use Option, none, some
+from std.Path use ap, subst, sym, ◌∙◌, ◌≡◌
+
+pub last_open : {entries : List Entry} (opened : List ℕ) {start : ℕ} → get_elem? opened (length opened - 1) ≡ some start
+    → Nested entries (backwards opened) → Nested entries (start ∷ backwards (take (length opened - 1) opened))
+last_open opened found nested = subst (Nested _) (popped opened found) nested
+
+pub is_sized : (entries now : List Entry) (start inside : ℕ) {entry : Entry} → get_elem? entries start ≡ some entry
+    → inside ≡ length entries - start - 1
+    → now ≡ set entries start (block_entry entry.key inside)
+    → now ≡ sized start (length entries - start - 1) entries
+is_sized entries now start inside found count is_set =
+    is_set ∙ sized-is-set entries start inside found ∙ ap (λ n. sized start n entries) count
+
+pub none_open : (opened : List ℕ) {now : List ℕ} → length opened ≡ 0 → now ≡ take (length opened - 1) opened
+    → (opened ≡ []) × (now ≡ [])
+none_open opened none_left is_rest =
+    let empty = is_nil opened none_left in
+    (empty, is_rest ∙ ap (λ list. take (length list - 1) list) empty)
+
+pub closed_none : (entries : List Entry) (opened : List ℕ) → opened ≡ []
+    → Err UnopenedBlock ≡ closed (built entries opened)
+closed_none entries opened empty = ap (λ list. closed (built entries list)) (sym empty)
+
+pub closed_last : (entries now : List Entry) (opened left : List ℕ) {start : ℕ}
+    → get_elem? opened (length opened - 1) ≡ some start
+    → now ≡ sized start (length entries - start - 1) entries
+    → left ≡ take (length opened - 1) opened
+    → Ok (built now left) ≡ closed (built entries opened)
+closed_last entries now opened left {start} found is_now is_left =
+    let after : List Entry → List ℕ → Result Built Error = λ list others. Ok (built list others) in
+    ap (λ list. after list left) is_now
+      ∙ ap (after (sized start (length entries - start - 1) entries)) is_left
+      ∙ ap (λ list. closed (record { entries = entries; opened = list })) (sym (popped opened found))

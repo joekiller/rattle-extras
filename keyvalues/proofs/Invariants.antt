@@ -1,0 +1,104 @@
+-- What each loop keeps true.
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ, ◌-◌, ◌≤◌
+from Rattle.keyvalues.crate.given use
+    block-impl-Block-a-get-given, block-same_key-given, document-parse-given, tokens-is_condition-given,
+    tokens-tokens-given, writing-contains_quote-given, writing-end_blocks-given, writing-has_quote-given,
+    writing-impl-Document-write-given, writing-indent-given, writing-quote-given
+from Rattle.keyvalues.specs use
+    Keys, State, any_quote, backwards, endings, escape, flat, has_quote, in_quotes, lookup, same_key, tabs, unended, written, blank, build, built, comment, escaped, is_condition, quoted, read, scan, slash, tokens, word
+from Rattle.keyvalues.types.tokens-Mode use Blank
+from Rattle.keyvalues.types.tokens-Mode use Comment
+from Rattle.keyvalues.types.tokens-Mode use Escaped
+from Rattle.keyvalues.types use tokens-Mode as Mode
+from Rattle.keyvalues.types.tokens-Mode use Quoted
+from Rattle.keyvalues.types.tokens-Mode use Slash
+from Rattle.keyvalues.types.tokens-Mode use Word
+from std.Bool use false
+from native.List use drop, length
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Path use ◌≡◌
+
+abbrev pub state : Mode → List ℕ → State
+state Blank _ = blank
+state Slash _ = slash
+state Comment _ = comment
+state Word current = word current
+state Quoted current = quoted current
+state Escaped current = escaped current
+
+abbrev pub tokens-tokens {𝓁} : tokens-tokens-given {𝓁, _}
+tokens-tokens = record {
+  loop-byte = λ now.
+      scan now.escapes (state now.mode now.current) now.tokens now.byte-iterator ≡ tokens now.escapes now.text.now;
+}
+
+abbrev pub tokens-is_condition {𝓁} : tokens-is_condition-given {𝓁, _}
+tokens-is_condition = record {
+  loop-byte = λ now. is_condition now.opened now.byte-iterator ≡ is_condition false now.word.now;
+}
+
+abbrev pub document-parse {𝓁} : document-parse-given {𝓁, _}
+document-parse = record {
+  loop-token = λ now.
+      build now.key (built now.builder.entries now.builder.opened) now.token-iterator ≡ read now.escapes now.text.now;
+}
+
+-- ---- Finding
+
+abbrev pub block-same_key {𝓁} : block-same_key-given {𝓁, _}
+block-same_key = record {
+  loop-i = λ now.
+      now.i ≤ length now.a.now
+      × (length now.a.now ≡ length now.b.now)
+      × (same_key (drop now.i now.a.now) (drop now.i now.b.now) ≡ same_key now.a.now now.b.now);
+  loop-i-measure = λ now. length now.a - now.i;
+}
+
+-- Looking in the keys that are left finds what looking in all of them does.
+abbrev pub block-impl-Block-a-get {𝓁} : block-impl-Block-a-get-given {𝓁, _}
+block-impl-Block-a-get = record {
+  loop-left = λ now.
+      (keys : Keys) → now.self.entries.now ≡ flat keys
+      → (left : Keys) × (now.left.entries.now ≡ flat left) × (lookup now.key.now left ≡ lookup now.key.now keys);
+  loop-left-measure = λ now. length now.left.entries.now;
+}
+
+-- ---- Writing. What is written, with what is left to write, is the whole text.
+
+abbrev pub writing-contains_quote {𝓁} : writing-contains_quote-given {𝓁, _}
+writing-contains_quote = record { loop-byte = λ now. has_quote now.byte-iterator ≡ has_quote now.string.now; }
+
+abbrev pub writing-has_quote {𝓁} : writing-has_quote-given {𝓁, _}
+writing-has_quote = record { loop-entry = λ now. any_quote now.entry-iterator ≡ any_quote now.entries.now; }
+
+abbrev pub writing-indent {𝓁} : writing-indent-given {𝓁, _}
+writing-indent = record {
+  loop-_tab = λ now. now.text.old ++ tabs (now.depth - now._tab) ≡ now.args.text.old ++ tabs now.depth;
+}
+
+abbrev pub writing-quote {𝓁} : writing-quote-given {𝓁, _}
+writing-quote = record {
+  loop-byte = λ now.
+      now.text.old ++ (escape now.escapes now.byte-iterator ++ [ 34 ])
+      ≡ now.args.text.old ++ in_quotes now.escapes now.string.now;
+}
+
+abbrev pub writing-end_blocks {𝓁} : writing-end_blocks-given {𝓁, _}
+writing-end_blocks = record {
+  loop-ends = λ now.
+      (now.text.old ++ endings now.left (backwards now.ends.old)
+        ≡ now.args.text.old ++ endings now.left (backwards now.args.ends.old))
+      × (unended now.left (backwards now.ends.old) ≡ unended now.left (backwards now.args.ends.old));
+  loop-ends-measure = λ now. length now.ends;
+}
+
+abbrev pub writing-impl-Document-write {𝓁} : writing-impl-Document-write-given {𝓁, _}
+writing-impl-Document-write = record {
+  loop-entry = λ now.
+      (now.left ≡ length now.entry-iterator)
+      × (now.text ++ written now.escapes now.entry-iterator (backwards now.ends)
+          ≡ written now.escapes now.self.now.entries []);
+}

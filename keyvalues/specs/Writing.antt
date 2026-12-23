@@ -1,0 +1,86 @@
+-- How a document is written, after `KeyValues::RecursiveSaveToFile` in Valve's `tier1/KeyValues.cpp`.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌-◌
+from Rattle.keyvalues.specs.Document use Keys, block, end, text
+from Rattle.keyvalues.types use document-Entry as Entry
+from Rattle.keyvalues.types use document-Value as Value
+from Rattle.keyvalues.types.document-Value use Block, Text
+from native.Bool use eqb
+from native.List use length, replicate
+from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use Option, none, some
+
+abbrev pub tabs : (depth : ℕ) → List ℕ
+tabs depth = replicate depth 9
+
+-- With escapes, a quote and a backslash get a backslash in front.
+abbrev pub escape : (escapes : Bool) → List ℕ → List ℕ
+escape _ [] = []
+escape escapes (c ∷ rest) = cond (escapes && (eqb c 34 || eqb c 92)) [ 92 ] [] ++ c ∷ escape escapes rest
+
+abbrev pub in_quotes : (escapes : Bool) → List ℕ → List ℕ
+in_quotes escapes string = 34 ∷ (escape escapes string ++ [ 34 ])
+
+-- The key and its string on one line, with two tabs between them
+abbrev pub text_line : (escapes : Bool) (depth : ℕ) (key value : List ℕ) → List ℕ
+text_line escapes depth key value =
+    tabs depth ++ in_quotes escapes key ++ 9 ∷ 9 ∷ (in_quotes escapes value ++ [ 10 ])
+
+-- `"key"`, and `{` on the next line
+abbrev pub block_start : (escapes : Bool) (depth : ℕ) (key : List ℕ) → List ℕ
+block_start escapes depth key = tabs depth ++ in_quotes escapes key ++ 10 ∷ (tabs depth ++ [ 123, 10 ])
+
+abbrev pub block_end : (depth : ℕ) → List ℕ
+block_end depth = tabs depth ++ [ 125, 10 ]
+
+-- Keys as lines, one tab deeper in each block.
+abbrev pub lines : (escapes : Bool) (depth : ℕ) → Keys → List ℕ
+lines _ _ end = []
+lines escapes depth (text key value rest) = text_line escapes depth key value ++ lines escapes depth rest
+lines escapes depth (block key inside rest) =
+    block_start escapes depth key ++ lines escapes (suc depth) inside ++ block_end depth ++ lines escapes depth rest
+
+-- ---- The same from one list, with no need to look ahead. `ends` has a number for each block that is open, the innermost first:
+-- how many entries are left when it ends.
+
+abbrev pub endings : (left : ℕ) (ends : List ℕ) → List ℕ
+endings _ [] = []
+endings left (last ∷ ends) = cond (eqb last left) (block_end (length ends) ++ endings left ends) []
+
+abbrev pub unended : (left : ℕ) (ends : List ℕ) → List ℕ
+unended _ [] = []
+unended left (last ∷ ends) = cond (eqb last left) (unended left ends) (last ∷ ends)
+
+abbrev pub entry_lines : (escapes : Bool) (depth : ℕ) → (key : List ℕ) → Value → List ℕ
+entry_lines escapes depth key (Text value) = text_line escapes depth key value
+entry_lines escapes depth key (Block _) = block_start escapes depth key
+
+abbrev pub ends_with : Value → (left : ℕ) (ends : List ℕ) → List ℕ
+ends_with (Text _) _ ends = ends
+ends_with (Block inside) left ends = (left - inside) ∷ ends
+
+abbrev pub written : (escapes : Bool) → List Entry → (ends : List ℕ) → List ℕ
+written _ [] ends = endings 0 ends
+written escapes (entry ∷ rest) ends =
+    let still = unended (suc (length rest)) ends in
+    endings (suc (length rest)) ends
+      ++ entry_lines escapes (length still) entry.key entry.value
+      ++ written escapes rest (ends_with entry.value (length rest) still)
+
+-- ---- Without escapes, no text has a quote inside a string.
+
+abbrev pub has_quote : List ℕ → Bool
+has_quote [] = false
+has_quote (c ∷ rest) = eqb c 34 || has_quote rest
+
+abbrev pub value_has_quote : Value → Bool
+value_has_quote (Text value) = has_quote value
+value_has_quote (Block _) = false
+
+abbrev pub any_quote : List Entry → Bool
+any_quote [] = false
+any_quote (entry ∷ rest) = has_quote entry.key || (value_has_quote entry.value || any_quote rest)
+
+abbrev pub write : (escapes : Bool) → List Entry → Option (List ℕ)
+write escapes entries = cond (not escapes && any_quote entries) none (some (written escapes entries []))

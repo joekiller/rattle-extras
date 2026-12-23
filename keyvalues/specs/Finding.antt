@@ -1,0 +1,54 @@
+-- What looking for a key gives.
+
+from Prim.Native.Nat use ℕ, ◌+◌
+from Rattle.keyvalues.specs.Document use Keys, block, end, flat, text
+from Rattle.keyvalues.types use block-Item as Item
+from Rattle.keyvalues.types use block-Block as View
+from Rattle.keyvalues.types.block-Item use Block, Text
+from RattleGenerated.Prelude use ⊤
+from RattleOwnership.References use RefValue
+from native.Bool use eqb, leb
+from std.Bool use Bool, cond, false, true, ◌&&◌
+from std.List use List, [], ◌∷◌
+from std.Option use Option, none, some
+from std.Path use ◌≡◌
+
+abbrev pub lowered : ℕ → ℕ
+lowered c = cond (leb 65 c && leb c 90) (c + 32) c
+
+abbrev pub same_key : (a b : List ℕ) → Bool
+same_key [] [] = true
+same_key (a ∷ more) (b ∷ others) = eqb (lowered a) (lowered b) && same_key more others
+same_key [] (_ ∷ _) = false
+same_key (_ ∷ _) [] = false
+
+pub data Behind : Type 0 where
+  a_text : List ℕ → Behind
+  a_block : Keys → Behind
+
+abbrev pub lookup : (key : List ℕ) → Keys → Option Behind
+lookup _ end = none
+lookup key (text name value rest) = cond (same_key name key) (some (a_text value)) (lookup key rest)
+lookup key (block name inside rest) = cond (same_key name key) (some (a_block inside)) (lookup key rest)
+
+abbrev pub IsBehind : Behind → Item → Type 0
+IsBehind (a_text value) (Text it) = it.now ≡ value
+IsBehind (a_block inside) (Block it) = it.entries.now ≡ flat inside
+IsBehind (a_text _) (Block _) = ⊥
+IsBehind (a_block _) (Text _) = ⊥
+
+abbrev pub IsFound : Option Behind → Option Item → Type 0
+IsFound none none = ⊤
+IsFound (some behind) (some it) = IsBehind behind it
+IsFound none (some _) = ⊥
+IsFound (some _) none = ⊥
+
+abbrev pub IsFirst : Keys → Option (RefValue (List ℕ) × Item × View) → Type 0
+IsFirst end none = ⊤
+IsFirst (text key value rest) (some (name, it, left)) =
+    (name.now ≡ key) × IsBehind (a_text value) it × (left.entries.now ≡ flat rest)
+IsFirst (block key inside rest) (some (name, it, left)) =
+    (name.now ≡ key) × IsBehind (a_block inside) it × (left.entries.now ≡ flat rest)
+IsFirst end (some _) = ⊥
+IsFirst (text _ _ _) none = ⊥
+IsFirst (block _ _ _) none = ⊥

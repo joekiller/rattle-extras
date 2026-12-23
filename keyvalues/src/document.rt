@@ -1,0 +1,181 @@
+//! The keys of a text, and writing them. `specs/Document.antt` and `specs/Writing.antt` say how.
+
+#![dialect(Rust)]
+
+use crate::tokens::{tokens, Error, Token};
+
+/// A key and what stands behind it.
+pub(crate) struct Entry {
+    pub(crate) key: Vec<u8>,
+    pub(crate) value: Value,
+}
+
+pub(crate) enum Value {
+    Text(Vec<u8>),
+    /// A block. The number is how many of the entries behind this one are inside it, at any depth.
+    Block(usize),
+}
+
+/// All keys of a text, in order. A key that stands more than once is kept each time.
+pub struct Document {
+    pub(crate) entries: Vec<Entry>,
+    ghost shaped: { specs.Shaped entries },
+}
+
+/// Makes a [`Document`] from its start to its end.
+pub struct Builder {
+    entries: Vec<Entry>,
+    /// Where each block that is still open starts, the innermost last.
+    opened: Vec<usize>,
+    ghost nested: { specs.Nested entries (specs.backwards opened) },
+}
+
+/// Reads a text. With `escapes`, a backslash in quotes changes what the next byte means, as `\"` and `\n` do. The game reads its
+/// translations, such as `tf_english.txt`, that way, and most other files without.
+///
+/// Flow: every token goes to the builder, except that a string which comes first waits in `key` for what it is the key of.
+#[total]
+pub fn parse(text: &[u8], escapes: bool) -> Result<Document, Error>
+    ensures { specs.entries_read result ≡ specs.read escapes text.now }
+{
+    let mut builder = Builder::new();
+    let mut key = None;
+
+    for token in tokens(text, escapes)? {
+        match token {
+            Token::Text(string) => match key {
+                None => key = Some(string),
+                Some(name) => {
+                    builder.text(name, string);
+                    key = None;
+                }
+            },
+            Token::Open => match key {
+                None => return Err(Error::MissingKey),
+                Some(name) => {
+                    builder.open(name);
+                    key = None;
+                }
+            },
+            Token::Close => {
+                if key.is_some() {
+                    return Err(Error::MissingValue);
+                }
+                key = None;
+                builder.close()?;
+            }
+        }
+    }
+
+    if key.is_some() {
+        return Err(Error::MissingValue);
+    }
+    builder.finish()
+}
+
+impl Builder {
+    /// A document with no keys.
+    #[total]
+    pub fn new() -> Builder
+        ensures { (result.entries ≡ []) × (result.opened ≡ []) }
+    {
+        Builder { entries: Vec::new(), opened: Vec::new() }
+    }
+
+    /// Adds a key with a string.
+    #[total]
+    pub fn text(&mut self, key: Vec<u8>, value: Vec<u8>)
+        ensures added { self.new.entries ≡ self.old.entries ++ [ specs.text_entry key value ] }
+        ensures opens_none { self.new.opened ≡ self.old.opened }
+    {
+        self.entries.push(Entry { key, value: Value::Text(value) });
+    }
+
+    /// Adds a key with a block. What is added next goes inside, until [`close`](Self::close).
+    #[total]
+    pub fn open(&mut self, key: Vec<u8>)
+        ensures added { self.new.entries ≡ self.old.entries ++ [ specs.block_entry key 0 ] }
+        ensures opens { self.new.opened ≡ self.old.opened ++ [ length self.old.entries ] }
+    {
+        self.opened.push(self.entries.len());
+        self.entries.push(Entry { key, value: Value::Block(0) });
+    }
+
+    /// Ends the innermost block that is open. An error if none is.
+    #[total]
+    pub fn close(&mut self) -> Result<(), Error>
+        ensures { specs.after_close result self.new.entries self.new.opened ≡ specs.closed (specs.built self.old.entries self.old.opened) }
+    {
+        match self.opened.pop() {
+            None => Err(Error::UnopenedBlock),
+            Some(start) => {
+                // Now it is known how much is inside.
+                let inside = self.entries.len() - start - 1;
+                self.entries[start].value = Value::Block(inside);
+                Ok(())
+            }
+        }
+    }
+
+    /// The document. An error if a block is still open.
+    #[total]
+    pub fn finish(self) -> Result<Document, Error>
+        ensures { specs.entries_read result ≡ specs.finished (specs.built self.entries self.opened) }
+    {
+        if self.opened.is_empty() { Ok(Document { entries: self.entries }) } else { Err(Error::UnclosedBlock) }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// What a text is written as after it is read.
+    fn rewritten(text: &[u8], escapes: bool) -> Option<Vec<u8>> {
+        parse(text, escapes).ok()?.write(escapes)
+    }
+
+    #[test]
+    fn writes_what_it_reads_in_one_layout() {
+        let written = b"\"a\"\n{\n\t\"b\"\t\t\"1\"\n\t\"c\"\n\t{\n\t}\n\t\"b\"\t\t\"2\"\n}\n\"d\"\t\t\"\"\n".to_vec();
+
+        assert_eq!(rewritten(b"a{b 1 c{}b 2}// end\n d \"\"", false), Some(written.clone()));
+        assert_eq!(rewritten(&written, false), Some(written));
+    }
+
+    #[test]
+    fn writes_escapes() {
+        let written: Vec<u8> = b"\"say\"\t\t\"\\\\ and \\\"\"\n".to_vec();
+
+        assert_eq!(rewritten(br#"say "\\ and \"""#, true), Some(written));
+
+        let mut builder = Builder::new();
+        builder.text(b"a".to_vec(), b"\"".to_vec());
+        assert_eq!(builder.finish().ok().unwrap().write(false), None);
+    }
+
+    #[test]
+    fn says_what_is_wrong() {
+        let error = |text| parse(text, false).err();
+
+        assert_eq!(error(b"a {"), Some(Error::UnclosedBlock));
+        assert_eq!(error(b"a { b 1 } }"), Some(Error::UnopenedBlock));
+        assert_eq!(error(b"{ }"), Some(Error::MissingKey));
+        assert_eq!(error(b"a { b }"), Some(Error::MissingValue));
+        assert_eq!(error(b"a"), Some(Error::MissingValue));
+        assert_eq!(error(b""), None);
+    }
+
+    #[test]
+    fn takes_any_depth() {
+        let depth = 200_000;
+        let mut text = Vec::new();
+        for _ in 0..depth {
+            text.extend_from_slice(b"a{");
+        }
+        for _ in 0..depth {
+            text.push(b'}');
+        }
+        assert!(parse(&text, false).is_ok());
+    }
+}

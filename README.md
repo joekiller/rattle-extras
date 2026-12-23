@@ -7,6 +7,7 @@ General-purpose crates for [Rattle](https://github.com/anthropics/rattle), split
 | `op_ex` | Writes an operator once for its owned and borrowed forms | Proved safe, tested |
 | `repr_enum` | Enums with names and numbers | Proved safe, tested. Its enums can be proved, as described below |
 | `digest` | SHA-1, HMAC-SHA-1, Base64 and hexadecimal | Proved correct, as listed below, and tested |
+| `keyvalues` | Valve's KeyValues text, the format of `items_game.txt` | Proved correct, as listed below, and tested |
 | `proved_hex` | Hexadecimal | Proved correct: decoding undoes encoding for any bytes |
 
 "Proved safe" means no undefined behavior. It doesn't mean that the answers are proved right. `bazel test //...` checks all of
@@ -46,15 +47,45 @@ The macro doesn't know what your crate means by its names and numbers, so it sta
 - `quality-impl-TryFrom-u32-for-Quality-try_from_gives` and `quality-impl-From-Quality-for-u32-from_gives` say which numbers it has. The
   error holds the number that no variant has, as `UnknownNumber::new` promises.
 
+### What is proved of `keyvalues`
+
+It reads a text into a flat list of its keys, finds keys in it, and writes it back. A key that stands twice is kept twice. `specs/` says what
+each function returns, after Valve's own code in [Source SDK 2013](https://github.com/ValveSoftware/source-sdk-2013) (`tier1/KeyValues.cpp`), and
+the contracts hold for every input.
+
+- **Reading:** `parse` gives what `specs/Tokens.antt` and `specs/Document.antt` say, which includes the error for a text that it refuses.
+- **Writing:** `write` gives what `specs/Writing.antt` says: the layout that the game writes.
+- **Both ways:** whatever text `parse` reads, `write` gives a text for it, and `parse` reads that as the same document (`rewrites`, in
+  `lemmas/Reading.antt`). The same goes for any document that a `Builder` makes, if `write` gives a text for it (`reads_back`, in `lemmas/RoundTrip.antt`).
+- **Finding:** `get` gives what stands behind the first such key, where `a` to `z` match `A` to `Z`.
+- **No surprises:** none of these functions panics or runs forever. None of them calls itself, so deep blocks don't overflow the stack.
+
+What no contract covers:
+
+- That `specs/` says what the game does. It was written from the published code, and `lemmas/Examples.antt` computes a few texts.
+- The iterator of a `Block`. It is proved safe, and tests cover the rest.
+- Running out of memory.
+
+Where it differs from the game, on purpose:
+
+- **Conditions**, such as `[$WIN32]`, are refused, with `Error::Condition`. The game skips keys by them.
+- **Broken texts** are refused. The game reports an error, and keeps what it read so far.
+- **An unknown escape**, such as `\q`, keeps both characters. The game ends the string there.
+- **An empty key** is kept. The game stops reading at one.
+- **`#include` and `#base`** are ordinary keys here, so the caller has to load those files.
+- **Numbers** stay text.
+
+Some of the game's files are in UTF-16, such as `tf_english.txt`. Turn those into UTF-8 first.
+
 ## Building
 
 Rattle has no releases, so first build its compiler, as [its README](https://github.com/anthropics/rattle/blob/main/rattle/README.md#building-from-source)
 says. Then put this folder beside that checkout, which has to be named `rattle`.
 
     bazel test //...    # proves every crate and runs its tests
-    ./check.sh          # tests op_ex, repr_enum and digest with stable Rust, and proves nothing
+    ./check.sh          # tests all but proved_hex with stable Rust, and proves nothing
 
-`op_ex`, `repr_enum` and `digest` are in Rattle's Rust dialect, so stable Rust builds them too, once their contracts are
+All but `proved_hex` are in Rattle's Rust dialect, so stable Rust builds them too, once their contracts are
 taken out, as `check.sh` does. `proved_hex` is in Rattle's own dialect, which only Rattle reads.
 
 ## License

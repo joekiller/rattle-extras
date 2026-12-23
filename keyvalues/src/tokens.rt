@@ -1,0 +1,253 @@
+//! Cuts a text into strings and braces. `specs/Tokens.antt` says how.
+
+#![dialect(Rust)]
+
+/// Why a text can't be read.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Error {
+    /// The text ends inside quotes.
+    UnclosedQuote,
+    /// The text ends inside a block.
+    UnclosedBlock,
+    /// A `}` that no `{` opened.
+    UnopenedBlock,
+    /// A `{` with no key in front of it.
+    MissingKey,
+    /// A key with neither a string nor a block behind it.
+    MissingValue,
+    /// A condition, such as `[$WIN32]`. The game skips keys by these, and this crate doesn't read them.
+    Condition,
+}
+
+/// A part of a text.
+pub enum Token {
+    /// What stands in quotes, or a word without them.
+    Text(Vec<u8>),
+    /// `{`
+    Open,
+    /// `}`
+    Close,
+}
+
+/// What the bytes so far leave open.
+#[derive(Clone, Copy)]
+enum Mode {
+    /// Nothing: a token may start.
+    Blank,
+    /// One slash. A second one makes it a comment, and anything else makes it a word.
+    Slash,
+    /// A comment, up to the end of its line.
+    Comment,
+    /// A word without quotes.
+    Word,
+    /// A string in quotes.
+    Quoted,
+    /// A string in quotes, just after a backslash.
+    Escaped,
+}
+
+/// The strings and braces of a text, in order. With `escapes`, a backslash in quotes changes what the next byte means.
+///
+/// Flow: each byte goes to the arm of the current mode. A slash that starts no comment, and a byte that ends a word, count twice,
+/// which is why those two modes come first and fall through to the others.
+#[total]
+pub fn tokens(text: &[u8], escapes: bool) -> Result<Vec<Token>, Error>
+    ensures { result ≡ specs.tokens escapes text.now }
+{
+    let mut tokens = Vec::new();
+    // The string or the word so far. It means nothing in the other modes.
+    let mut current = Vec::new();
+    let mut mode = Mode::Blank;
+
+    for &byte in text {
+        if let Mode::Slash = mode {
+            if byte == b'/' {
+                mode = Mode::Comment;
+                continue;
+            }
+            current = Vec::new();
+            current.push(b'/');
+            mode = Mode::Word;
+        }
+        if let Mode::Word = mode {
+            if !ends_word(byte) {
+                current.push(byte);
+                continue;
+            }
+            if is_condition(&current) {
+                return Err(Error::Condition);
+            }
+            tokens.push(Token::Text(current));
+            current = Vec::new();
+            mode = Mode::Blank;
+        }
+        match mode {
+            Mode::Comment => {
+                if byte == b'\n' {
+                    mode = Mode::Blank;
+                }
+            }
+            Mode::Quoted => {
+                if byte == b'"' {
+                    tokens.push(Token::Text(current));
+                    current = Vec::new();
+                    mode = Mode::Blank;
+                } else if escapes && byte == b'\\' {
+                    mode = Mode::Escaped;
+                } else {
+                    current.push(byte);
+                }
+            }
+            Mode::Escaped => {
+                match unescaped(byte) {
+                    Some(meant) => current.push(meant),
+                    // The game ends the string here. Keeping both bytes loses nothing.
+                    None => {
+                        current.push(b'\\');
+                        current.push(byte);
+                    }
+                }
+                mode = Mode::Quoted;
+            }
+            _ => {
+                if byte == 0 {
+                    // The game stops here, and some of its files end so.
+                    return Ok(tokens);
+                }
+                if byte == b'"' {
+                    current = Vec::new();
+                    mode = Mode::Quoted;
+                } else if byte == b'{' {
+                    tokens.push(Token::Open);
+                } else if byte == b'}' {
+                    tokens.push(Token::Close);
+                } else if byte == b'/' {
+                    mode = Mode::Slash;
+                } else if !is_space(byte) {
+                    current = Vec::new();
+                    current.push(byte);
+                    mode = Mode::Word;
+                }
+            }
+        }
+    }
+
+    match mode {
+        Mode::Blank | Mode::Comment => Ok(tokens),
+        Mode::Slash => {
+            current = Vec::new();
+            current.push(b'/');
+            tokens.push(Token::Text(current));
+            Ok(tokens)
+        }
+        Mode::Word => {
+            if is_condition(&current) {
+                return Err(Error::Condition);
+            }
+            tokens.push(Token::Text(current));
+            Ok(tokens)
+        }
+        Mode::Quoted | Mode::Escaped => Err(Error::UnclosedQuote),
+    }
+}
+
+/// What C's `isspace` calls a space.
+#[total]
+fn is_space(byte: u8) -> bool
+    ensures { result ≡ specs.is_space byte }
+{
+    byte == b' ' || (9 <= byte && byte <= 13)
+}
+
+#[total]
+fn ends_word(byte: u8) -> bool
+    ensures { result ≡ specs.ends_word byte }
+{
+    byte == 0 || byte == b'"' || byte == b'{' || byte == b'}' || is_space(byte)
+}
+
+/// What a byte means after a backslash, or `None` if it has no such meaning.
+#[total]
+fn unescaped(byte: u8) -> Option<u8>
+    ensures { result ≡ specs.unescaped byte }
+{
+    match byte {
+        b'n' => Some(10),
+        b't' => Some(9),
+        b'v' => Some(11),
+        b'b' => Some(8),
+        b'r' => Some(13),
+        b'f' => Some(12),
+        b'a' => Some(7),
+        b'\\' | b'?' | b'\'' | b'"' => Some(byte),
+        _ => None,
+    }
+}
+
+/// Whether a word has a `[` and, somewhere behind it, a `]`.
+#[total]
+fn is_condition(word: &[u8]) -> bool
+    ensures { result ≡ specs.is_condition false word.now }
+{
+    let mut opened = false;
+    for &byte in word {
+        if byte == b'[' {
+            opened = true;
+        } else if byte == b']' && opened {
+            return true;
+        }
+    }
+    false
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The tokens as a text that is easy to compare: strings in brackets.
+    fn shown(text: &[u8], escapes: bool) -> Option<Vec<u8>> {
+        let mut shown = Vec::new();
+        for token in tokens(text, escapes).ok()? {
+            match token {
+                Token::Text(string) => {
+                    shown.push(b'<');
+                    shown.extend_from_slice(&string);
+                    shown.push(b'>');
+                }
+                Token::Open => shown.push(b'{'),
+                Token::Close => shown.push(b'}'),
+            }
+        }
+        Some(shown)
+    }
+
+    #[test]
+    fn cuts_words_strings_and_braces() {
+        assert_eq!(shown(b"a \"b c\"{d}\t\"\"", false), Some(b"<a><b c>{<d>}<>".to_vec()));
+        assert_eq!(shown(b"a\"b\"c", false), Some(b"<a><b><c>".to_vec()));
+    }
+
+    #[test]
+    fn skips_comments_and_keeps_other_slashes() {
+        assert_eq!(shown(b"a // \"b\n/c d//e /", false), Some(b"<a></c><d//e></>".to_vec()));
+        assert_eq!(shown(b"a // no end", false), Some(b"<a>".to_vec()));
+    }
+
+    #[test]
+    fn reads_escapes_only_when_asked() {
+        assert_eq!(shown(br#""a\"b\n\q""#, true), Some(b"<a\"b\n\\q>".to_vec()));
+        assert_eq!(shown(br#""a\""#, false), Some(br"<a\>".to_vec()));
+    }
+
+    #[test]
+    fn stops_at_a_zero_outside_quotes() {
+        assert_eq!(shown(b"a\0b", false), Some(b"<a>".to_vec()));
+    }
+
+    #[test]
+    fn refuses_what_it_does_not_read() {
+        assert_eq!(tokens(b"\"a", false).err(), Some(Error::UnclosedQuote));
+        assert_eq!(tokens(b"a [$X360] b", false).err(), Some(Error::Condition));
+        assert_eq!(shown(b"a]b[", false), Some(b"<a]b[>".to_vec()));
+    }
+}

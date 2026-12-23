@@ -1,0 +1,127 @@
+-- What the strings and braces of a text say, after `KeyValues::RecursiveLoadFromBuffer` in Valve's `tier1/KeyValues.cpp`.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌-◌
+from Rattle.keyvalues.specs.Tokens use tokens
+from Rattle.keyvalues.types.document-Value use Block
+from Rattle.keyvalues.types use document-Document as Document
+from Rattle.keyvalues.types use document-Entry as Entry
+from Rattle.keyvalues.types.document-Value use Text
+from Rattle.keyvalues.types.tokens-Token use Close
+from Rattle.keyvalues.types use tokens-Error as Error
+from Rattle.keyvalues.types.tokens-Error use MissingKey
+from Rattle.keyvalues.types.tokens-Error use MissingValue
+from Rattle.keyvalues.types.tokens-Token use Open
+from Rattle.keyvalues.types.tokens-Token use Text as String
+from Rattle.keyvalues.types use tokens-Token as Token
+from Rattle.keyvalues.types.tokens-Error use UnclosedBlock
+from Rattle.keyvalues.types.tokens-Error use UnopenedBlock
+from RattleGenerated.Prelude use Err, Ok, Result
+from native.List use length
+from std.Bool use Bool
+from std.List use List, [], reverse, ◌++◌, ◌∷◌
+from std.Option use Option, none, some
+from std.Path use ◌≡◌
+
+-- ---- Keys as a tree, which is what a text means: a list of keys, each with a string or with more keys.
+
+pub data Keys : Type 0 where
+  end : Keys
+  text : (key value : List ℕ) (rest : Keys) → Keys
+  block : (key : List ℕ) (inside rest : Keys) → Keys
+
+abbrev pub text_entry : (key value : List ℕ) → Entry
+text_entry key value = record { key = key; value = Text value }
+
+abbrev pub block_entry : (key : List ℕ) (inside : ℕ) → Entry
+block_entry key inside = record { key = key; value = Block inside }
+
+-- The same keys as one list, the way that a document holds them.
+abbrev pub flat : Keys → List Entry
+flat end = []
+flat (text key value rest) = text_entry key value ∷ flat rest
+flat (block key inside rest) = block_entry key (length (flat inside)) ∷ (flat inside ++ flat rest)
+
+-- Each block of a document holds as many entries as it says, and none reaches past the block around it.
+abbrev pub Shaped : List Entry → Type 0
+Shaped entries = (keys : Keys) × (entries ≡ flat keys)
+
+-- The same while blocks are open. `opened` says where each starts, the innermost first.
+abbrev pub Nested : List Entry → (opened : List ℕ) → Type 0
+Nested entries [] = Shaped entries
+Nested entries (start ∷ opened) =
+    (before : List Entry) × (key : List ℕ) × (inside : Keys)
+    × (entries ≡ before ++ block_entry key 0 ∷ flat inside)
+    × (length before ≡ start)
+    × Nested before opened
+
+-- ---- Building
+
+pub record Built : Type 0 where
+  pub entries : List Entry
+  -- Where each open block starts, the innermost first.
+  pub opened : List ℕ
+
+abbrev pub backwards : List ℕ → List ℕ
+backwards = reverse
+
+-- What a `Builder` has. It keeps the innermost block last.
+abbrev pub built : List Entry → List ℕ → Built
+built entries opened = record { entries = entries; opened = backwards opened }
+
+abbrev pub with_text : (key value : List ℕ) → Built → Built
+with_text key value so_far = record { entries = so_far.entries ++ [ text_entry key value ]; opened = so_far.opened }
+
+abbrev pub with_block : (key : List ℕ) → Built → Built
+with_block key so_far = record {
+  entries = so_far.entries ++ [ block_entry key 0 ];
+  opened = length so_far.entries ∷ so_far.opened;
+}
+
+-- Writes into the block at `start` how much is inside.
+abbrev pub sized : (start inside : ℕ) → List Entry → List Entry
+sized _ _ [] = []
+sized zero inside (entry ∷ rest) = block_entry entry.key inside ∷ rest
+sized (suc start) inside (entry ∷ rest) = entry ∷ sized start inside rest
+
+abbrev pub closed : Built → Result Built Error
+closed so_far = go so_far.entries so_far.opened
+  where
+    go : List Entry → List ℕ → Result Built Error
+    go _ [] = Err UnopenedBlock
+    go entries (start ∷ opened) = Ok (record { entries = sized start (length entries - start - 1) entries; opened = opened })
+
+abbrev pub finished : Built → Result (List Entry) Error
+finished so_far = go so_far.opened
+  where
+    go : List ℕ → Result (List Entry) Error
+    go [] = Ok so_far.entries
+    go (_ ∷ _) = Err UnclosedBlock
+
+mod _ {A B : Type 0} where
+  abbrev pub then : Result A Error → (A → Result B Error) → Result B Error
+  then (Ok it) next = next it
+  then (Err error) _ = Err error
+
+-- What the tokens say, after what was built so far. `key` is the string that came last, if it still waits for its value.
+abbrev pub build : (key : Option (List ℕ)) → Built → List Token → Result (List Entry) Error
+build none so_far [] = finished so_far
+build (some _) _ [] = Err MissingValue
+build none so_far (String string ∷ rest) = build (some string) so_far rest
+build (some key) so_far (String string ∷ rest) = build none (with_text key string so_far) rest
+build none _ (Open ∷ _) = Err MissingKey
+build (some key) so_far (Open ∷ rest) = build none (with_block key so_far) rest
+build (some _) _ (Close ∷ _) = Err MissingValue
+build none so_far (Close ∷ rest) = then (closed so_far) (λ now. build none now rest)
+
+abbrev pub read : (escapes : Bool) → List ℕ → Result (List Entry) Error
+read escapes bytes = then (tokens escapes bytes) (build none (built [] []))
+
+-- ---- How the results of the functions are read
+
+abbrev pub entries_read : Result Document Error → Result (List Entry) Error
+entries_read (Ok document) = Ok document.entries
+entries_read (Err error) = Err error
+
+abbrev pub after_close : Result (Unit {0}) Error → List Entry → (opened : List ℕ) → Result Built Error
+after_close (Ok _) entries opened = Ok (built entries opened)
+after_close (Err error) _ _ = Err error

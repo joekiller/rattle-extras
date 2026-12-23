@@ -1,0 +1,128 @@
+//! Finding keys in a document.
+
+#![dialect(Rust)]
+
+use crate::document::{Document, Entry, Value};
+
+/// The keys of a block, or those of a whole document.
+#[derive(Clone, Copy)]
+pub struct Block<'a> {
+    entries: &'a [Entry],
+    ghost shaped: { specs.Shaped entries.now },
+}
+
+/// What stands behind a key.
+#[derive(Clone, Copy)]
+pub enum Item<'a> {
+    Text(&'a [u8]),
+    Block(Block<'a>),
+}
+
+impl Document {
+    /// The keys that are in no block. Most files have just one.
+    #[total]
+    pub fn root(&self) -> Block<'_>
+        ensures { result.entries.now ≡ self.now.entries }
+    {
+        Block { entries: &self.entries }
+    }
+}
+
+impl<'a> Block<'a> {
+    /// The first key, what stands behind it, and the keys after that.
+    #[total]
+    pub fn split_first(self) -> Option<(&'a [u8], Item<'a>, Block<'a>)>
+        ensures { (keys : specs.Keys) → self.entries.now ≡ specs.flat keys → specs.IsFirst keys result }
+    {
+        let (entry, rest) = self.entries.split_first()?;
+
+        match &entry.value {
+            Value::Text(value) => Some((&entry.key, Item::Text(value), Block { entries: rest })),
+            Value::Block(inside) => {
+                let (inside, rest) = rest.split_at(*inside);
+                Some((&entry.key, Item::Block(Block { entries: inside }), Block { entries: rest }))
+            }
+        }
+    }
+
+    /// What stands behind the first such key. As in the game, `a` to `z` match `A` to `Z`.
+    #[total]
+    pub fn get(self, key: &[u8]) -> Option<Item<'a>>
+        ensures { (keys : specs.Keys) → self.entries.now ≡ specs.flat keys → specs.IsFound (specs.lookup key.now keys) result }
+    {
+        let mut left = self;
+        while let Some((name, item, rest)) = left.split_first() {
+            if same_key(name, key) {
+                return Some(item);
+            }
+            left = rest;
+        }
+        None
+    }
+}
+
+/// Whether two keys are the same but for the case of `a` to `z`.
+#[total]
+fn same_key(a: &[u8], b: &[u8]) -> bool
+    ensures { result ≡ specs.same_key a.now b.now }
+{
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut i = 0;
+    while i < a.len() {
+        if lowered(a[i]) != lowered(b[i]) {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+#[total]
+fn lowered(byte: u8) -> u8
+    ensures { result ≡ specs.lowered byte }
+{
+    if b'A' <= byte && byte <= b'Z' { byte + 32 } else { byte }
+}
+
+/// The keys of a block in order, each with what stands behind it.
+pub struct Items<'a>(Block<'a>);
+
+impl<'a> IntoIterator for Block<'a> {
+    type Item = (&'a [u8], Item<'a>);
+    type IntoIter = Items<'a>;
+
+    fn into_iter(self) -> Items<'a> {
+        Items(self)
+    }
+}
+
+impl<'a> Iterator for Items<'a> {
+    type Item = (&'a [u8], Item<'a>);
+
+    fn next(&mut self) -> Option<Self::Item> {
+        let (key, item, rest) = self.0.split_first()?;
+        self.0 = rest;
+        Some((key, item))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::document::parse;
+
+    #[test]
+    fn finds_the_first_of_a_key_in_any_case() {
+        let document = parse(b"a { b 1 c { b 3 } B 2 c x }", false).ok().unwrap();
+        let Some(Item::Block(a)) = document.root().get(b"A") else { panic!() };
+
+        assert!(matches!(a.get(b"B"), Some(Item::Text(b"1"))));
+        assert!(matches!(a.get(b"C"), Some(Item::Block(_))));
+        assert!(a.get(b"d").is_none());
+
+        let keys: Vec<&[u8]> = a.into_iter().map(|(key, _)| key).collect();
+        assert_eq!(keys, [b"b", b"c", b"B", b"c"]);
+    }
+}

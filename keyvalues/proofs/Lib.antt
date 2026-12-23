@@ -1,0 +1,307 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+pub mod Building
+pub mod Finding
+pub mod Writing
+
+from Rattle.keyvalues.crate.proofs.Building use closed_last, closed_none, is_sized, last_open, none_open
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.keyvalues.crate.proofs.Finding use first_block, first_text, next_byte, other_length
+from Rattle.keyvalues.crate.proofs.Writing use
+    block_added, entry_written, none_ends, one_ends, one_tab_less, text_added
+from Rattle.keyvalues.specs use
+    Nested, Shaped, backwards, block, block_end, block_entry, block_start, build, built, end, endings, ends_with,
+    entry_lines, flat, in_quotes, read, sized, tabs, text, text_line, then, written
+from Rattle.keyvalues.specs.Lemmas.Nesting use
+    backwards_last, nested_closed, nested_more, popped, sized-is-set, starts_inside
+from Prim.Native.Nat use suc, ◌-◌
+from native.List use get_elem?, length, set
+from std.Option use none, some
+from std.Logic use inl, inr
+from std.List use append-nil, append_assoc, [], ◌++◌, ◌∷◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+use Rattle.keyvalues.crate.needs as needs
+
+pub ruleset default_tactic = (auto, append-nil, append_assoc)
+
+-- ---- Building
+
+pub document-impl-Builder-text-invariant_of-self {𝓁} : needs.document-impl-Builder-text-invariant_of-self-goal {𝓁}
+document-impl-Builder-text-invariant_of-self known = record {
+  nested =
+    subst (λ entries. Nested entries (backwards known.args.self.old.opened)) (sym known.push.ensures.value)
+      (nested_more (backwards known.args.self.old.opened) (text known.args.key known.args.value end)
+        known.ranges.self-invariant.nested);
+}
+
+pub document-impl-Builder-open-invariant_of-self {𝓁} : needs.document-impl-Builder-open-invariant_of-self-goal {𝓁}
+document-impl-Builder-open-invariant_of-self known =
+    let before = known.args.self.old.entries in
+    let key = known.args.key in
+    let opened : backwards known.borrow-push.new ≡ length before ∷ backwards known.args.self.old.opened =
+      ap backwards (known.push.ensures.value ∙ ap (λ last. known.args.self.old.opened ++ [ last ]) known.len.ensures.value)
+        ∙ backwards_last known.args.self.old.opened (length before) in
+    record {
+      nested =
+        subst (λ list. Nested known.borrow-push-2.new list) (sym opened)
+          (before, key, end, known.push-2.ensures.value, refl, known.ranges.self-invariant.nested);
+    }
+
+pub document-impl-Builder-close-sub-allowed {𝓁} : needs.document-impl-Builder-close-sub-allowed-goal {𝓁}
+document-impl-Builder-close-sub-allowed known less =
+    let opened = known.args.self.old.opened in
+    let found = sym known.pop.ensures.last ∙ known.in-Some.is in
+    let inside = starts_inside _ (last_open opened found known.ranges.self-invariant.nested) in
+    absurd (omega only (less, inside, known.len.ensures.value))
+
+pub document-impl-Builder-close-sub-inside-allowed {𝓁} : needs.document-impl-Builder-close-sub-inside-allowed-goal {𝓁}
+document-impl-Builder-close-sub-inside-allowed known less =
+    let opened = known.args.self.old.opened in
+    let found = sym known.pop.ensures.last ∙ known.in-Some.is in
+    let inside = starts_inside _ (last_open opened found known.ranges.self-invariant.nested) in
+    absurd (omega only (less, inside, known.len.ensures.value))
+
+pub document-impl-Builder-close-invariant_of-self {𝓁} : needs.document-impl-Builder-close-invariant_of-self-goal {𝓁}
+document-impl-Builder-close-invariant_of-self known =
+    let entries = known.args.self.old.entries in
+    let opened = known.args.self.old.opened in
+    let nested = known.ranges.self-invariant.nested in
+    record {
+      nested = elim known.match-pop.branch [
+        | inl way ↦
+          let (was, is) = none_open opened (known.pop.ensures.some way.in-None.is) known.pop.ensures.rest in
+          subst (λ list. Nested list (backwards known.borrow-pop.new)) (sym way.self-entries-is)
+            (subst (λ list. Nested entries (backwards list)) (was ∙ sym is) nested)
+        | inr way ↦
+          let start = way.in-Some.field-0 in
+          let found = sym known.pop.ensures.last ∙ way.in-Some.is in
+          let before = way.deref_mut.ensures.before in
+          let there = subst (λ list. get_elem? list start ≡ some way.element-value.value) before way.element-value.is in
+          let count = way.inside.is ∙ ap (λ n. n - start - 1) way.len.ensures.value in
+          let is_set =
+            way.self-entries-is ∙ sym way.deref_mut.ensures.after ∙ way.end-value
+              ∙ ap (λ list. set list start (block_entry way.element-value.value.key way.inside.result)) before in
+          let now = is_sized entries known.match-pop.self-entries start way.inside.result there count is_set in
+          let after = nested_closed _ (last_open opened found nested) in
+          subst (λ list. Nested list (backwards known.borrow-pop.new)) (sym now)
+            (subst (λ list. Nested (sized start (length entries - start - 1) entries) (backwards list))
+              (sym known.pop.ensures.rest) after)
+      ];
+    }
+
+pub document-impl-Builder-close-returns {𝓁} : needs.document-impl-Builder-close-returns-goal {𝓁}
+document-impl-Builder-close-returns known =
+    let entries = known.args.self.old.entries in
+    let opened = known.args.self.old.opened in
+    rw known.end-self
+      (elim known.match-pop.branch [
+        | inl way ↦
+          let (was, _) = none_open opened (known.pop.ensures.some way.in-None.is) known.pop.ensures.rest in
+          rw way.value-is (closed_none entries opened was)
+        | inr way ↦
+          let start = way.in-Some.field-0 in
+          let found = sym known.pop.ensures.last ∙ way.in-Some.is in
+          let before = way.deref_mut.ensures.before in
+          let there = subst (λ list. get_elem? list start ≡ some way.element-value.value) before way.element-value.is in
+          let count = way.inside.is ∙ ap (λ n. n - start - 1) way.len.ensures.value in
+          let is_set =
+            way.self-entries-is ∙ sym way.deref_mut.ensures.after ∙ way.end-value
+              ∙ ap (λ list. set list start (block_entry way.element-value.value.key way.inside.result)) before in
+          let now = is_sized entries known.match-pop.self-entries start way.inside.result there count is_set in
+          rw way.value-is (closed_last entries known.match-pop.self-entries opened known.borrow-pop.new found now known.pop.ensures.rest)
+      ])
+
+-- ---- Finding
+
+pub block-same_key-returns-then-len-len {𝓁} : needs.block-same_key-returns-then-len-len-goal {𝓁}
+block-same_key-returns-then-len-len known =
+    other_length known.args.a.now known.args.b.now
+      λ same. known.if-len-len.is (known.len.ensures.value ∙ same ∙ sym known.len-2.ensures.value)
+
+pub block-same_key-returns-then-lowered-lowered {𝓁} : needs.block-same_key-returns-then-lowered-lowered-goal {𝓁}
+block-same_key-returns-then-lowered-lowered known =
+    let step = next_byte known.args.a.now known.args.b.now known.loop-i.i known.element-a.is known.element-b.is in
+    grind only
+      ( step,
+        known.loop-i.invariant,
+        known.if-lowered-lowered.is,
+        known.lowered.ensures.value,
+        known.lowered-2.ensures.value )
+
+pub block-same_key-loop-i-preserved {𝓁} : needs.block-same_key-loop-i-preserved-goal {𝓁}
+block-same_key-loop-i-preserved known =
+    let step = next_byte known.args.a.now known.args.b.now known.loop-i.i known.element-a.is known.element-b.is in
+    grind (auto, step)
+
+pub block-impl-Block-a-split_first-invariant_of-result-in-Block {𝓁} : needs.block-impl-Block-a-split_first-invariant_of-result-in-Block-goal {𝓁}
+block-impl-Block-a-split_first-invariant_of-result-in-Block known =
+    let (keys, are) = known.ranges.self-invariant.shaped in
+    let split : known.in_ok-entry.field-0.0.now ∷ known.in_ok-entry.field-0.1.now ≡ flat keys = grind (auto, are) in
+    let (inside, _, _, is_inside, _) = first_block keys split known.in-Block.is in
+    record { shaped = (inside, known.split_at-inside.ensures.front ∙ is_inside); }
+
+pub block-impl-Block-a-split_first-invariant_of-result-in-Block-2 {𝓁} : needs.block-impl-Block-a-split_first-invariant_of-result-in-Block-2-goal {𝓁}
+block-impl-Block-a-split_first-invariant_of-result-in-Block-2 known =
+    let (keys, are) = known.ranges.self-invariant.shaped in
+    let split : known.in_ok-entry.field-0.0.now ∷ known.in_ok-entry.field-0.1.now ≡ flat keys = grind (auto, are) in
+    let (_, left, _, _, is_left) = first_block keys split known.in-Block.is in
+    record { shaped = (left, known.split_at-inside.ensures.rest ∙ is_left); }
+
+pub block-impl-Block-a-split_first-returns {𝓁} : needs.block-impl-Block-a-split_first-returns-goal {𝓁}
+block-impl-Block-a-split_first-returns known keys are =
+    let split : known.in_ok-entry.field-0.0.now ∷ known.in_ok-entry.field-0.1.now ≡ flat keys = grind (auto, are) in
+    elim known.match-value.branch [
+      | inl way ↦
+        let (left, is, is_left) = first_text keys split way.in-Text.is in
+        rw (is, way.value-is) (way.deref.ensures.value, way.deref-in-Text.ensures.value, is_left)
+      | inr way ↦
+        let (inside, left, is, is_inside, is_left) = first_block keys split way.in-Block.is in
+        rw (is, way.value-is) 
+          ( way.deref-in-Block.ensures.value,
+            way.split_at-inside.ensures.front ∙ is_inside,
+            way.split_at-inside.ensures.rest ∙ is_left )
+    ]
+
+-- ---- Writing
+
+pub writing-indent-loop-_tab-preserved {𝓁} : needs.writing-indent-loop-_tab-preserved-goal {𝓁}
+writing-indent-loop-_tab-preserved known =
+    let step = one_tab_less known.args.depth known.loop-_tab._tab known.loop-_tab-test.is in
+    grind (auto, append_assoc, step)
+
+pub writing-end_blocks-returns-then-end-left-clause-written {𝓁} : needs.writing-end_blocks-returns-then-end-left-clause-written-goal {𝓁}
+writing-end_blocks-returns-then-end-left-clause-written known =
+    let found = sym known.pop.ensures.last ∙ known.in-Some.is in
+    let (nothing, _) =
+      none_ends known.loop-ends.ends known.borrow-pop.new known.args.ends.new known.args.left known.in-Some.field-0
+        found known.if-end-left.is known.pop.ensures.rest known.push.ensures.value in
+    known.end-text
+      ∙ sym (append-nil known.loop-ends.text)
+      ∙ ap (λ more. known.loop-ends.text ++ more) (sym nothing)
+      ∙ known.loop-ends.invariant.0
+
+pub writing-end_blocks-returns-then-end-left-clause-still_open {𝓁} : needs.writing-end_blocks-returns-then-end-left-clause-still_open-goal {𝓁}
+writing-end_blocks-returns-then-end-left-clause-still_open known =
+    let found = sym known.pop.ensures.last ∙ known.in-Some.is in
+    let (_, all) =
+      none_ends known.loop-ends.ends known.borrow-pop.new known.args.ends.new known.args.left known.in-Some.field-0
+        found known.if-end-left.is known.pop.ensures.rest known.push.ensures.value in
+    all ∙ known.loop-ends.invariant.1
+
+pub writing-end_blocks-loop-ends-preserved {𝓁} : needs.writing-end_blocks-loop-ends-preserved-goal {𝓁}
+writing-end_blocks-loop-ends-preserved known =
+    let found = sym known.pop.ensures.last ∙ known.in-Some.is ∙ ap some known.if-end-left.is in
+    let (lines, still) = one_ends known.loop-ends.ends known.borrow-pop.new known.args.left found known.pop.ensures.rest in
+    let more = endings known.args.left (backwards known.borrow-pop.new) in
+    let text : known.borrow-push-in-Some-2.new ≡ known.loop-ends.text ++ block_end (length known.borrow-pop.new) =
+      known.push-in-Some-2.ensures.value
+        ∙ ap (λ before. before ++ [ 10 ])
+            (known.push-in-Some.ensures.value ∙ ap (λ before. before ++ [ 125 ]) known.indent.ensures.value)
+        ∙ ap (λ depth. ((known.loop-ends.text ++ tabs depth) ++ [ 125 ]) ++ [ 10 ]) known.len.ensures.value
+        ∙ append_assoc (known.loop-ends.text ++ tabs (length known.borrow-pop.new)) [ 125 ] [ 10 ]
+        ∙ append_assoc known.loop-ends.text (tabs (length known.borrow-pop.new)) [ 125, 10 ] in
+    ( ap (λ before. before ++ more) text
+        ∙ append_assoc known.loop-ends.text (block_end (length known.borrow-pop.new)) more
+        ∙ ap (λ after. known.loop-ends.text ++ after) (sym lines)
+        ∙ known.loop-ends.invariant.0,
+      sym still ∙ known.loop-ends.invariant.1 )
+
+pub writing-impl-Document-write-loop-entry-preserved {𝓁} : needs.writing-impl-Document-write-loop-entry-preserved-goal {𝓁}
+writing-impl-Document-write-loop-entry-preserved known =
+    let entry = known.in-Some.field-0.now in
+    let left : known.loop-entry.entry-iterator ≡ entry ∷ known.borrow-next.new = grind (auto) in
+    let count : known.loop-entry.left ≡ suc (length known.borrow-next.new) = known.loop-entry.invariant.0 ∙ ap length left in
+    let fewer : known.left.result ≡ length known.borrow-next.new = omega only (known.left.is, count) in
+    let ended = known.borrow-end_blocks.new in
+    let ends = known.borrow-end_blocks-2.new in
+    let depth = length ends in
+    let escapes = known.args.escapes in
+    let start : known.borrow-quote.new ≡ (ended ++ tabs depth) ++ in_quotes escapes entry.key =
+      known.quote.ensures.value
+        ∙ ap (λ text. text ++ in_quotes escapes known.deref-2.result.now)
+            (known.indent.ensures.value ∙ ap (λ n. ended ++ tabs n) known.len.ensures.value)
+        ∙ ap (λ key. (ended ++ tabs depth) ++ in_quotes escapes key) known.deref-2.ensures.value in
+    let go =
+      entry_written escapes entry known.borrow-next.new known.loop-entry.text ended
+        known.match-value.text known.loop-entry.ends ends known.loop-entry.left count
+        known.end_blocks.ensures.written known.end_blocks.ensures.still_open in
+    let before : known.loop-entry.text ++ written escapes (entry ∷ known.borrow-next.new) (backwards known.loop-entry.ends)
+        ≡ written escapes known.args.self.now.entries [] =
+      ap (λ entries. known.loop-entry.text ++ written escapes entries (backwards known.loop-entry.ends)) (sym left)
+        ∙ known.loop-entry.invariant.1 in
+    ( fewer,
+      elim known.match-value.branch [
+        | inl way ↦
+          let value = way.in-Text.field-0 in
+          let all : known.match-value.text ≡ ended ++ text_line escapes depth entry.key value =
+            way.text-is
+              ∙ way.push-in-Text-2.ensures.value
+              ∙ ap (λ text. text ++ [ 10 ])
+                  (way.quote-in-Text.ensures.value
+                    ∙ ap (λ string. way.borrow-push-in-Text.new ++ in_quotes escapes string) way.deref-in-Text.ensures.value
+                    ∙ ap (λ text. text ++ in_quotes escapes value)
+                        (way.push-in-Text.ensures.value
+                          ∙ ap (λ text. text ++ [ 9 ]) (way.push.ensures.value ∙ ap (λ text. text ++ [ 9 ]) start)))
+              ∙ text_added escapes ended entry.key value depth in
+          let line : known.match-value.text ≡ ended ++ entry_lines escapes depth entry.key entry.value =
+            all ∙ ap (λ it. ended ++ entry_lines escapes depth entry.key it) (sym way.in-Text.is) in
+          let same_ends : backwards known.match-value.ends
+              ≡ ends_with entry.value (length known.borrow-next.new) (backwards ends) =
+            ap backwards way.ends-is
+              ∙ ap (λ it. ends_with it (length known.borrow-next.new) (backwards ends)) (sym way.in-Text.is) in
+          ap (λ others. known.match-value.text ++ written escapes known.borrow-next.new others) same_ends ∙ go line ∙ before
+        | inr way ↦
+          let inside = way.in-Block.field-0 in
+          let all : known.match-value.text ≡ ended ++ block_start escapes depth entry.key =
+            way.text-is
+              ∙ way.push-in-Block-3.ensures.value
+              ∙ ap (λ text. text ++ [ 10 ])
+                  (way.push-in-Block-2.ensures.value
+                    ∙ ap (λ text. text ++ [ 123 ])
+                        (way.indent-in-Block.ensures.value
+                          ∙ ap (λ n. way.borrow-push-in-Block.new ++ tabs n) way.len-in-Block.ensures.value
+                          ∙ ap (λ text. text ++ tabs depth)
+                              (way.push-in-Block.ensures.value ∙ ap (λ text. text ++ [ 10 ]) start)))
+              ∙ block_added escapes ended entry.key depth in
+          let line : known.match-value.text ≡ ended ++ entry_lines escapes depth entry.key entry.value =
+            all ∙ ap (λ it. ended ++ entry_lines escapes depth entry.key it) (sym way.in-Block.is) in
+          let same_ends : backwards known.match-value.ends
+              ≡ ends_with entry.value (length known.borrow-next.new) (backwards ends) =
+            ap backwards (way.ends-is ∙ way.push-in-Block-4.ensures.value)
+              ∙ backwards_last ends way.saturating_sub.result
+              ∙ ap (λ n. n ∷ backwards ends) (way.saturating_sub.ensures.value ∙ ap (λ n. n - inside) fewer)
+              ∙ ap (λ it. ends_with it (length known.borrow-next.new) (backwards ends)) (sym way.in-Block.is) in
+          ap (λ others. known.match-value.text ++ written escapes known.borrow-next.new others) same_ends ∙ go line ∙ before
+      ] )
+
+-- ---- Reading
+
+pub document-parse-loop-token-preserved {𝓁} : needs.document-parse-loop-token-preserved-goal {𝓁}
+document-parse-loop-token-preserved known =
+    let step : known.loop-token.token-iterator ≡ known.in-Some.field-0 ∷ known.borrow-next.new = grind (auto) in
+    let before : build known.loop-token.key (built known.loop-token.builder.entries known.loop-token.builder.opened)
+          (known.in-Some.field-0 ∷ known.borrow-next.new) ≡ read known.args.escapes known.args.text.now =
+      ap (build known.loop-token.key (built known.loop-token.builder.entries known.loop-token.builder.opened)) (sym step)
+        ∙ known.loop-token.invariant in
+    elim known.match-token.branch [
+      | inl way ↦
+        elim way.match-key.branch [
+          | inl first ↦ 
+            rw (way.key-is, first.key-is, way.builder-is, first.builder-is)
+              (rw (first.in-None.is, way.in-Text.is) at before)
+          | inr second ↦ 
+            rw (way.key-is, second.key-is, way.builder-is, second.builder-is, second.text.ensures.added, second.text.ensures.opens_none)
+              (rw (second.in-Some-key.is, way.in-Text.is) at before)
+        ]
+      | inr (inl way) ↦ 
+        rw (way.key-is, way.builder-is, way.open.ensures.added, way.open.ensures.opens, backwards_last known.loop-token.builder.opened (length known.loop-token.builder.entries))
+          (rw (way.in-Some-key-2.is, way.in-Open.is) at before)
+      | inr (inr way) ↦ 
+        let none_waits : known.loop-token.key ≡ none = grind (auto, way.is_some.ensures.value, way.if-is_some.is) in
+        let ended = rw way.in_ok-close.is at way.close.ensures.value in
+        rw (way.key-is, way.builder-is)
+          (ap (λ now. then now (λ so_far. build none so_far known.borrow-next.new)) ended
+            ∙ rw (none_waits, way.in-Close.is) at before)
+    ]

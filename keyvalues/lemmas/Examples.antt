@@ -1,0 +1,44 @@
+-- What `specs/` says of some short texts, computed. This is a check that it says what the game does.
+
+from Prim.Native.Nat use ℕ
+from Rattle.keyvalues.specs.Document use block_entry, read, text_entry
+from Rattle.keyvalues.specs.Writing use write
+from Rattle.keyvalues.types.tokens-Error use Condition, MissingKey, UnclosedBlock
+from RattleGenerated.Prelude use Err, Ok
+from native.List use replicate
+from std.Bool use false, true
+from std.List use List, [], ◌∷◌
+from std.Option use none, some
+from std.Path use refl, ◌≡◌
+
+-- `a{b 1 b "2"}//c` keeps both keys named `b`.
+keeps_repeats : read false [ 97, 123, 98, 32, 49, 32, 98, 32, 34, 50, 34, 125, 47, 47, 99 ]
+    ≡ Ok [ block_entry [ 97 ] 2, text_entry [ 98 ] [ 49 ], text_entry [ 98 ] [ 50 ] ]
+keeps_repeats = refl
+
+-- `a "\n"` is a line feed with escapes, and a backslash and an `n` without.
+escaped_line_feed : read true [ 97, 32, 34, 92, 110, 34 ] ≡ Ok [ text_entry [ 97 ] [ 10 ] ]
+escaped_line_feed = refl
+
+plain_backslash : read false [ 97, 32, 34, 92, 110, 34 ] ≡ Ok [ text_entry [ 97 ] [ 92, 110 ] ]
+plain_backslash = refl
+
+-- `a{`, `{` and `a [$X] b`
+no_end : read false [ 97, 123 ] ≡ Err UnclosedBlock
+no_end = refl
+
+no_key : read false [ 123 ] ≡ Err MissingKey
+no_key = refl
+
+condition_refused : read false [ 97, 32, 91, 36, 88, 93, 32, 98 ] ≡ Err Condition
+condition_refused = refl
+
+-- `"a"`, `{`, `"b" "1"` and `}`, each on its line, with a tab in the block
+layout : write false [ block_entry [ 97 ] 1, text_entry [ 98 ] [ 49 ] ]
+    ≡ some [ 34, 97, 34, 10, 123, 10, 9, 34, 98, 34, 9, 9, 34, 49, 34, 10, 125, 10 ]
+unfolding replicate
+layout = refl
+
+-- A quote needs escapes.
+no_quote_without_escapes : write false [ text_entry [ 97 ] [ 34 ] ] ≡ none
+no_quote_without_escapes = refl

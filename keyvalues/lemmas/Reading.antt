@@ -1,0 +1,196 @@
+-- Whatever text `parse` reads, `write` writes it so that `parse` reads the same document.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌-◌
+from Rattle.keyvalues.specs.Document use
+    Built, Keys, Nested, Shaped, block, block_entry, build, built, closed, end, read, sized, text, text_entry, then
+from Rattle.keyvalues.specs.Lemmas.Nesting use nested_closed, nested_more
+from Rattle.keyvalues.specs.Lemmas.RoundTrip use any_quote-append, either, reads_back
+from Rattle.keyvalues.specs.Tokens use
+    State, Tokens, blank, comment, ends_word, escaped, in_word, is_condition, is_space, quoted, scan, slash, start,
+    tokens, with_word, word
+from Rattle.keyvalues.specs.Writing use any_quote, has_quote, value_has_quote, write, written
+from Rattle.keyvalues.types use document-Entry as Entry
+from Rattle.keyvalues.types use tokens-Error as Error
+from Rattle.keyvalues.types use tokens-Token as Token
+from Rattle.keyvalues.types.tokens-Token use Close, Open, Text
+from RattleGenerated.Prelude use Err, Ok, Result, ⊤
+from native.Bool use eqb
+from native.List use length
+from std.Bool use Bool, cond, false, true, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ---- What is read is the list of some keys.
+
+builds_shaped : (key : Option (List ℕ)) (entries : List Entry) (opened : List ℕ) (left : List Token) {all : List Entry}
+    → Nested entries opened → build key (record { entries = entries; opened = opened }) left ≡ Ok all → Shaped all
+builds_shaped none entries [] [] nested is = subst Shaped (grind only (is)) nested
+builds_shaped none entries (_ ∷ _) [] nested is = absurd (grind only (is))
+builds_shaped (some _) entries opened [] nested is = absurd (grind only (is))
+builds_shaped none entries opened (Text string ∷ left) nested is = builds_shaped (some string) entries opened left nested is
+builds_shaped (some key) entries opened (Text string ∷ left) nested is =
+    builds_shaped none (entries ++ [ text_entry key string ]) opened left
+      (nested_more opened (text key string end) nested) is
+builds_shaped none entries opened (Open ∷ left) nested is = absurd (grind only (is))
+builds_shaped (some key) entries opened (Open ∷ left) nested is =
+    builds_shaped none (entries ++ [ block_entry key 0 ]) (length entries ∷ opened) left
+      (entries, key, end, refl, refl, nested) is
+builds_shaped (some _) entries opened (Close ∷ left) nested is = absurd (grind only (is))
+builds_shaped none entries [] (Close ∷ left) nested is = absurd (grind only (is))
+builds_shaped none entries (start ∷ opened) (Close ∷ left) nested is =
+    builds_shaped none (sized start (length entries - start - 1) entries) opened left (nested_closed opened nested) is
+
+pub reads_shaped : (escapes : Bool) (bytes : List ℕ) {entries : List Entry} → read escapes bytes ≡ Ok entries → Shaped entries
+reads_shaped escapes bytes {entries} is = go (tokens escapes bytes) is
+  where
+    go : (found : Tokens) → then found (build none (built [] [])) ≡ Ok entries → Shaped entries
+    go (Ok all) built_is = builds_shaped none [] [] all (end, refl) built_is
+    go (Err _) nothing = absurd (grind only (nothing))
+
+-- ---- Without escapes, what is read has no quote in a string.
+
+abbrev pub NoQuotes : List Token → Type 0
+NoQuotes [] = ⊤
+NoQuotes (Text string ∷ rest) = (has_quote string ≡ false) × NoQuotes rest
+NoQuotes (Open ∷ rest) = NoQuotes rest
+NoQuotes (Close ∷ rest) = NoQuotes rest
+
+no_quotes_more : (done more : List Token) → NoQuotes done → NoQuotes more → NoQuotes (done ++ more)
+no_quotes_more [] more _ later = later
+no_quotes_more (Text _ ∷ done) more (first, others) later = (first, no_quotes_more done more others later)
+no_quotes_more (Open ∷ done) more others later = no_quotes_more done more others later
+no_quotes_more (Close ∷ done) more others later = no_quotes_more done more others later
+
+one_more : (string : List ℕ) (c : ℕ) → has_quote string ≡ false → eqb c 34 ≡ false → has_quote (string ++ [ c ]) ≡ false
+one_more [] c _ other = grind only (other)
+one_more (first ∷ string) c clean other =
+    let rest_is : has_quote string ≡ false = grind only (clean) in
+    let later = one_more string c rest_is other in
+    grind only (clean, later)
+
+abbrev pub Unquoted : State → Type 0
+Unquoted blank = ⊤
+Unquoted slash = ⊤
+Unquoted comment = ⊤
+Unquoted (word string) = has_quote string ≡ false
+Unquoted (quoted string) = has_quote string ≡ false
+Unquoted (escaped _) = ⊥
+
+abbrev pub Good : Tokens → Type 0
+Good (Ok all) = NoQuotes all
+Good (Err _) = ⊤
+
+on : (is : Bool) {yes_it no_it : Tokens} → (is ≡ true → Good yes_it) → (is ≡ false → Good no_it) → Good (cond is yes_it no_it)
+on true is_so _ = is_so refl
+on false _ is_not = is_not refl
+
+abbrev pub Goes : (State → List Token → Tokens) → Type 0
+Goes next = (state : State) (done : List Token) → Unquoted state → NoQuotes done → Good (next state done)
+
+starts_good : (next : State → List Token → Tokens) (done : List Token) (c : ℕ) → Goes next → NoQuotes done
+    → Good (start next done c)
+starts_good next done c goes clean =
+    on (eqb c 0) (λ _. clean) λ _.
+      on (eqb c 34) (λ _. goes (quoted []) done refl clean) λ not_quote.
+        on (eqb c 123) (λ _. goes blank (done ++ [ Open ]) tt (no_quotes_more done [ Open ] clean tt)) λ _.
+          on (eqb c 125) (λ _. goes blank (done ++ [ Close ]) tt (no_quotes_more done [ Close ] clean tt)) λ _.
+            on (eqb c 47) (λ _. goes slash done tt clean) λ _.
+              on (is_space c) (λ _. goes blank done tt clean) λ _.
+                goes (word [ c ]) done (one_more [] c refl not_quote) clean
+
+word_good : (string : List ℕ) (done : List Token) (next : List Token → Tokens)
+    → has_quote string ≡ false → NoQuotes done → ((now : List Token) → NoQuotes now → Good (next now))
+    → Good (with_word string done next)
+word_good string done next unquoted clean later =
+    on (is_condition false string) (λ _. tt) λ _.
+      later (done ++ [ Text string ]) (no_quotes_more done [ Text string ] clean (unquoted, tt))
+
+in_word_good : (next : State → List Token → Tokens) (string : List ℕ) (done : List Token) (c : ℕ) → Goes next
+    → has_quote string ≡ false → NoQuotes done → Good (in_word next string done c)
+in_word_good next string done c goes unquoted clean =
+    on (ends_word c)
+      (λ _. word_good string done (λ now. start next now c) unquoted clean λ now now_clean. starts_good next now c goes now_clean)
+      λ inside.
+        let not_quote : eqb c 34 ≡ false = grind only (inside) in
+        goes (word (string ++ [ c ])) done (one_more string c unquoted not_quote) clean
+
+scans_good : (left : List ℕ) → Goes (λ state done. scan false state done left)
+scans_good [] blank done _ clean = clean
+scans_good [] comment done _ clean = clean
+scans_good [] slash done _ clean = no_quotes_more done [ Text [ 47 ] ] clean (refl, tt)
+scans_good [] (word string) done unquoted clean = word_good string done Ok unquoted clean λ _ now_clean. now_clean
+scans_good [] (quoted _) done _ _ = tt
+scans_good [] (escaped _) done never _ = absurd never
+scans_good (c ∷ left) blank done _ clean = starts_good (λ state now. scan false state now left) done c (scans_good left) clean
+scans_good (c ∷ left) slash done _ clean =
+    on (eqb c 47) (λ _. scans_good left comment done tt clean)
+      λ _. in_word_good (λ state now. scan false state now left) [ 47 ] done c (scans_good left) refl clean
+scans_good (c ∷ left) comment done _ clean =
+    on (eqb c 10) (λ _. scans_good left blank done tt clean) λ _. scans_good left comment done tt clean
+scans_good (c ∷ left) (word string) done unquoted clean =
+    in_word_good (λ state now. scan false state now left) string done c (scans_good left) unquoted clean
+scans_good (c ∷ left) (quoted string) done unquoted clean =
+    on (eqb c 34)
+      (λ _. scans_good left blank (done ++ [ Text string ]) tt (no_quotes_more done [ Text string ] clean (unquoted, tt)))
+      λ not_quote. scans_good left (quoted (string ++ [ c ])) done (one_more string c unquoted not_quote) clean
+scans_good (c ∷ left) (escaped _) done never _ = absurd never
+
+entry_more : (entries : List Entry) (entry : Entry) → any_quote entries ≡ false → has_quote entry.key ≡ false
+    → value_has_quote entry.value ≡ false → any_quote (entries ++ [ entry ]) ≡ false
+entry_more entries entry clean key_is value_is = grind only (any_quote-append entries [ entry ], clean, key_is, value_is)
+
+sized_unquoted : (start inside : ℕ) (entries : List Entry) → any_quote entries ≡ false
+    → any_quote (sized start inside entries) ≡ false
+sized_unquoted _ _ [] _ = refl
+sized_unquoted zero inside (entry ∷ rest) clean = grind only (clean)
+sized_unquoted (suc start) inside (entry ∷ rest) clean =
+    let rest_is : any_quote rest ≡ false = grind only (clean) in
+    let later = sized_unquoted start inside rest rest_is in
+    grind only (clean, later)
+
+abbrev pub KeyUnquoted : Option (List ℕ) → Type 0
+KeyUnquoted none = ⊤
+KeyUnquoted (some key) = has_quote key ≡ false
+
+builds_unquoted : (key : Option (List ℕ)) (entries : List Entry) (opened : List ℕ) (left : List Token) {all : List Entry}
+    → KeyUnquoted key → any_quote entries ≡ false → NoQuotes left
+    → build key (record { entries = entries; opened = opened }) left ≡ Ok all → any_quote all ≡ false
+builds_unquoted none entries [] [] {all} _ clean _ is =
+    let same : entries ≡ all = grind only (is) in
+    subst (λ list. any_quote list ≡ false) same clean
+builds_unquoted none entries (_ ∷ _) [] _ _ _ is = absurd (grind only (is))
+builds_unquoted (some _) entries opened [] _ _ _ is = absurd (grind only (is))
+builds_unquoted none entries opened (Text string ∷ left) _ clean (first, others) is =
+    builds_unquoted (some string) entries opened left first clean others is
+builds_unquoted (some key) entries opened (Text string ∷ left) key_is clean (first, others) is =
+    builds_unquoted none (entries ++ [ text_entry key string ]) opened left tt
+      (entry_more entries (text_entry key string) clean key_is first) others is
+builds_unquoted none entries opened (Open ∷ left) _ _ _ is = absurd (grind only (is))
+builds_unquoted (some key) entries opened (Open ∷ left) key_is clean others is =
+    builds_unquoted none (entries ++ [ block_entry key 0 ]) (length entries ∷ opened) left tt
+      (entry_more entries (block_entry key 0) clean key_is refl) others is
+builds_unquoted (some _) entries opened (Close ∷ left) _ _ _ is = absurd (grind only (is))
+builds_unquoted none entries [] (Close ∷ left) _ _ _ is = absurd (grind only (is))
+builds_unquoted none entries (start ∷ opened) (Close ∷ left) _ clean others is =
+    builds_unquoted none (sized start (length entries - start - 1) entries) opened left tt
+      (sized_unquoted start (length entries - start - 1) entries clean) others is
+
+reads_unquoted : (bytes : List ℕ) {entries : List Entry} → read false bytes ≡ Ok entries → any_quote entries ≡ false
+reads_unquoted bytes {entries} is = go (tokens false bytes) (scans_good bytes blank [] tt tt) is
+  where
+    go : (found : Tokens) → Good found → then found (build none (built [] [])) ≡ Ok entries → any_quote entries ≡ false
+    go (Ok all) clean built_is = builds_unquoted none [] [] all tt refl clean built_is
+    go (Err _) _ nothing = absurd (grind only (nothing))
+
+-- ---- Both ways
+
+-- Whatever text `parse` reads, `write` gives a text for it, and `parse` reads that as the same document.
+pub rewrites : (escapes : Bool) (bytes : List ℕ) {entries : List Entry} → read escapes bytes ≡ Ok entries
+    → (again : List ℕ) × (write escapes entries ≡ some again) × (read escapes again ≡ Ok entries)
+rewrites true bytes {entries} is =
+    (written true entries [], refl, reads_back true (reads_shaped true bytes is) refl)
+rewrites false bytes {entries} is =
+    let writes : write false entries ≡ some (written false entries []) =
+      ap (λ quotes. cond quotes none (some (written false entries []))) (reads_unquoted bytes is) in
+    (written false entries [], writes, reads_back false (reads_shaped false bytes is) writes)

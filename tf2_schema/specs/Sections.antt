@@ -1,0 +1,197 @@
+-- The sections of the file that have no prefabs, and tables made from them.
+
+from Prim.Native.Nat use ℕ
+from Rattle.keyvalues.specs.Document use Keys, block, end, text
+from Rattle.keyvalues.specs.Finding use same_key
+from Rattle.tf2_schema.specs.Numbers use AreAll, is_yes, numbered, then, whole_number
+from Rattle.tf2_schema.specs.Prefabs use block_behind, first_text, numbered_blocks
+from Rattle.tf2_schema.specs.Views use shown
+from Rattle.tf2_schema.types use sections-Attribute as Attribute
+from Rattle.tf2_schema.types use sections-Effect as Effect
+from Rattle.tf2_schema.types use sections-EffectKind as EffectKind
+from Rattle.tf2_schema.types use sections-Level as Level
+from Rattle.tf2_schema.types use sections-Levels as Levels
+from Rattle.tf2_schema.types use sections-Row as Row
+from Rattle.tf2_schema.types use sections-ScoreType as ScoreType
+from Rattle.tf2_schema.types use tables-Difference as Difference
+from Rattle.tf2_schema.types.sections-EffectKind use Cosmetic, Eyeglow, Other, Taunt, Weapon
+from Rattle.tf2_schema.types.tables-Difference use OnlyFirst, OnlySecond
+from native.Bool use eqb
+from std.Bool use Bool, cond, false, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use Option, none, some
+from std.Path use ◌≡◌
+from package.text.TextBytes use bytes
+
+abbrev pub first_number : (name : List ℕ) → Keys → Option ℕ
+first_number name keys = then (first_text name keys) whole_number
+
+abbrev pub has_on : (name : List ℕ) → Keys → Bool
+has_on name keys = is_yes (first_number name keys)
+
+abbrev pub numbered_in : (section : List ℕ) (root : Keys) → List (ℕ × Keys)
+numbered_in section root = numbered_blocks (block_behind section root)
+
+-- ---- Effects
+
+pub record AnEffect : Type 0 where
+  pub id : ℕ
+  pub kind : EffectKind
+  pub system : Option (List ℕ)
+
+abbrev pub effect_kind : (list : List ℕ) → EffectKind
+effect_kind list =
+    cond (same_key list (bytes "cosmetic_unusual_effects")) Cosmetic
+      (cond (same_key list (bytes "weapon_unusual_effects")) Weapon
+        (cond (same_key list (bytes "taunt_unusual_effects")) Taunt
+          (cond (same_key list (bytes "killstreak_eyeglows")) Eyeglow Other)))
+
+abbrev pub effects_in : EffectKind → List (ℕ × Keys) → List AnEffect
+effects_in _ [] = []
+effects_in kind ((id, keys) ∷ rest) =
+    record { id = id; kind = kind; system = first_text (bytes "system") keys } ∷ effects_in kind rest
+
+abbrev pub effect_lists : Keys → List AnEffect
+effect_lists end = []
+effect_lists (text _ _ rest) = effect_lists rest
+effect_lists (block name list rest) = effects_in (effect_kind name) (numbered list) ++ effect_lists rest
+
+abbrev pub if_there : {A : Type 0} → (Keys → List A) → Option Keys → List A
+if_there _ none = []
+if_there f (some keys) = f keys
+
+abbrev pub effects : (root : Keys) → List AnEffect
+effects root = if_there effect_lists (block_behind (bytes "attribute_controlled_attached_particles") root)
+
+abbrev pub IsEffect : AnEffect → Effect → Type 0
+IsEffect said it = (it.id ≡ said.id) × (it.kind ≡ said.kind) × (shown it.system ≡ said.system)
+
+abbrev pub AreEffects : List AnEffect → List Effect → Type 0
+AreEffects = AreAll IsEffect
+
+-- ---- Attributes
+
+abbrev pub attributes : (root : Keys) → List (ℕ × Keys)
+attributes root = numbered_in (bytes "attributes") root
+
+abbrev pub IsAttribute : (ℕ × Keys) → Attribute → Type 0
+IsAttribute (defindex, keys) it =
+    (it.defindex ≡ defindex)
+    × (shown it.name ≡ first_text (bytes "name") keys)
+    × (shown it.class ≡ first_text (bytes "attribute_class") keys)
+    × (shown it.description_string ≡ first_text (bytes "description_string") keys)
+    × (shown it.description_format ≡ first_text (bytes "description_format") keys)
+    × (shown it.effect_type ≡ first_text (bytes "effect_type") keys)
+    × (it.hidden ≡ has_on (bytes "hidden") keys)
+    × (it.stored_as_integer ≡ has_on (bytes "stored_as_integer") keys)
+    × (it.can_affect_market_name ≡ has_on (bytes "can_affect_market_name") keys)
+
+abbrev pub AreAttributes : List (ℕ × Keys) → List Attribute → Type 0
+AreAttributes = AreAll IsAttribute
+
+-- ---- Scores
+
+abbrev pub score_types : (root : Keys) → List (ℕ × Keys)
+score_types root = numbered_in (bytes "kill_eater_score_types") root
+
+abbrev pub IsScoreType : (ℕ × Keys) → ScoreType → Type 0
+IsScoreType (id, keys) it =
+    (it.id ≡ id)
+    × (shown it.type_name ≡ first_text (bytes "type_name") keys)
+    × (shown it.level_data ≡ first_text (bytes "level_data") keys)
+
+abbrev pub AreScoreTypes : List (ℕ × Keys) → List ScoreType → Type 0
+AreScoreTypes = AreAll IsScoreType
+
+abbrev pub levels_in : List (ℕ × Keys) → List Level
+levels_in [] = []
+levels_in ((level, keys) ∷ rest) = record { level = level; score = first_number (bytes "score") keys } ∷ levels_in rest
+
+abbrev pub level_lists : Keys → List (List ℕ × List Level)
+level_lists end = []
+level_lists (text _ _ rest) = level_lists rest
+level_lists (block name list rest) = (name, levels_in (numbered list)) ∷ level_lists rest
+
+abbrev pub levels : (root : Keys) → List (List ℕ × List Level)
+levels root = if_there level_lists (block_behind (bytes "item_levels") root)
+
+abbrev pub IsLevels : (List ℕ × List Level) → Levels → Type 0
+IsLevels (name, levels) it = (it.name.now ≡ name) × (it.levels ≡ levels)
+
+abbrev pub AreLevels : List (List ℕ × List Level) → List Levels → Type 0
+AreLevels = AreAll IsLevels
+
+-- ---- Names for numbers
+
+abbrev pub ARow : Type 0
+ARow = ℕ × List ℕ
+
+abbrev pub row : Row → ARow
+row it = (it.number, it.name.now)
+
+abbrev pub rows : List Row → List ARow
+rows [] = []
+rows (it ∷ rest) = row it ∷ rows rest
+
+abbrev pub AreRows : List ARow → List Row → Type 0
+AreRows said found = rows found ≡ said
+
+abbrev pub if_number : Option ℕ → (name : List ℕ) → List ARow → List ARow
+if_number none _ others = others
+if_number (some n) name others = (n, name) ∷ others
+
+abbrev pub block_values : Keys → List ARow
+block_values end = []
+block_values (text _ _ rest) = block_values rest
+block_values (block name keys rest) = if_number (first_number (bytes "value") keys) name (block_values rest)
+
+abbrev pub values : (section : List ℕ) (root : Keys) → List ARow
+values section root = if_there block_values (block_behind section root)
+
+abbrev pub lookup_rows : Keys → List ARow
+lookup_rows end = []
+lookup_rows (text number name rest) = if_number (whole_number number) name (lookup_rows rest)
+lookup_rows (block _ _ rest) = lookup_rows rest
+
+abbrev pub string_lookup : (table : List ℕ) (root : Keys) → List ARow
+string_lookup table root = if_there lookup_rows (then (block_behind (bytes "string_lookups") root) (block_behind table))
+
+-- ---- Comparing tables
+
+abbrev pub same_bytes : (a b : List ℕ) → Bool
+same_bytes [] [] = true
+same_bytes (a ∷ more) (b ∷ others) = eqb a b && same_bytes more others
+same_bytes [] (_ ∷ _) = false
+same_bytes (_ ∷ _) [] = false
+
+abbrev pub has_row : List ARow → ARow → Bool
+has_row [] _ = false
+has_row ((n, name) ∷ rest) (m, other) = (eqb n m && same_bytes name other) || has_row rest (m, other)
+
+pub data In (it : ARow) : List ARow → Type 0 where
+  in_front : {rest : List ARow} → In it (it ∷ rest)
+  further : {other : ARow} {rest : List ARow} → In it rest → In it (other ∷ rest)
+
+abbrev pub SameRows : (first second : List ARow) → Type 0
+SameRows first second = ((it : ARow) → In it first → In it second) × ((it : ARow) → In it second → In it first)
+
+-- The rows of the first table that the second one lacks.
+abbrev pub missing : (first second : List ARow) → List ARow
+missing [] _ = []
+missing (it ∷ rest) second = cond (has_row second it) (missing rest second) (it ∷ missing rest second)
+
+-- Rows, each with whether it is one of the first table.
+abbrev pub marked : (is_first : Bool) → List ARow → List (Bool × ARow)
+marked _ [] = []
+marked is_first (it ∷ rest) = (is_first, it) ∷ marked is_first rest
+
+abbrev pub different : (first second : List ARow) → List (Bool × ARow)
+different first second = marked true (missing first second) ++ marked false (missing second first)
+
+abbrev pub told_one : Difference → Bool × ARow
+told_one (OnlyFirst it) = (true, row it)
+told_one (OnlySecond it) = (false, row it)
+
+abbrev pub told : List Difference → List (Bool × ARow)
+told [] = []
+told (it ∷ rest) = told_one it ∷ told rest

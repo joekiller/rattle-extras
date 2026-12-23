@@ -1,0 +1,40 @@
+-- How the types of this crate are read.
+
+from Prim.Native.Nat use ℕ
+from Rattle.keyvalues.specs.Document use Keys, flat
+from Rattle.keyvalues.types use block-Block as View
+from Rattle.tf2_schema.specs.Merging use Node, Tree, empty, piled
+from Rattle.tf2_schema.types use merged-Found as Found
+from Rattle.tf2_schema.types use merged-Merged as Merged
+from RattleGenerated.Prelude use ⊤
+from RattleOwnership.References use RefValue
+from std.List use List, [], ◌∷◌
+from std.Option use Option, none, some
+from std.Path use ◌≡◌
+
+abbrev pub shown : Option (RefValue (List ℕ)) → Option (List ℕ)
+shown none = none
+shown (some bytes) = some bytes.now
+
+abbrev pub each_shown : List (RefValue (List ℕ)) → List (List ℕ)
+each_shown [] = []
+each_shown (bytes ∷ rest) = bytes.now ∷ each_shown rest
+
+abbrev pub AreLayers : List View → List Keys → Type 0
+AreLayers [] [] = ⊤
+AreLayers (view ∷ views) (layer ∷ layers) = (view.entries.now ≡ flat layer) × AreLayers views layers
+AreLayers [] (_ ∷ _) = ⊥
+AreLayers (_ ∷ _) [] = ⊥
+
+-- These blocks, of which the first one is at the bottom, are this tree.
+abbrev pub Shows : List View → Tree → Type 0
+Shows views tree = (layers : List Keys) × AreLayers views layers × (piled layers empty ≡ tree)
+
+abbrev pub IsNode : Node → Found → Type 0
+IsNode node found = (shown found.text ≡ node.text) × Shows found.inside.layers node.inside
+
+abbrev pub IsFound : Option Node → Option Found → Type 0
+IsFound none none = ⊤
+IsFound (some node) (some found) = IsNode node found
+IsFound none (some _) = ⊥
+IsFound (some _) none = ⊥

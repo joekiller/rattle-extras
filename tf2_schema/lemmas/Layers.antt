@@ -1,0 +1,181 @@
+-- What lying on top means: a key's text is the last one of the top block, and only without one that of the blocks below.
+
+from Prim.Native.Nat use ℕ
+from Rattle.keyvalues.specs.Document use Keys, block, end, flat, text
+from Rattle.keyvalues.specs.Finding use a_block, a_text, lowered, same_key
+from Rattle.keyvalues.types use block-Block as View
+from Rattle.tf2_schema.specs.Merging use
+    Node, Tree, behind, change, changed, empty, has_name, inherit, key, look_up, merged, names, node_inside, node_text,
+    piled, text_behind, with_name, with_names
+from Rattle.tf2_schema.specs.Views use AreLayers
+from RattleGenerated.Prelude use ⊤
+from native.Bool use eqb
+from std.Bool use Bool, cond, false, true, ◌&&◌, ◌||◌
+from std.List use List, [], append-nil, append_assoc, reverse, reverse-cons, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ---- Keys that are the same but for their case
+
+pub same_key-refl : (a : List ℕ) → same_key a a ≡ true
+same_key-refl [] = refl
+same_key-refl (x ∷ a) = grind (same_key-refl a)
+
+-- If two keys are the same, every other key is the same as both or as neither.
+pub same_key-left : (a b c : List ℕ) → same_key a b ≡ true → same_key a c ≡ same_key b c
+same_key-left [] [] _ _ = refl
+same_key-left [] (_ ∷ _) _ same = absurd (grind only (same))
+same_key-left (_ ∷ _) [] _ same = absurd (grind only (same))
+same_key-left (_ ∷ _) (_ ∷ _) [] _ = refl
+same_key-left (x ∷ a) (y ∷ b) (z ∷ c) same =
+    let more : same_key a b ≡ true = grind only (same) in
+    let first : lowered x ≡ lowered y = grind only (same) in
+    grind only (first, same_key-left a b c more)
+
+pub same_key-sym : (a b : List ℕ) → same_key a b ≡ same_key b a
+same_key-sym [] [] = refl
+same_key-sym [] (_ ∷ _) = refl
+same_key-sym (_ ∷ _) [] = refl
+same_key-sym (x ∷ a) (y ∷ b) = grind only (same_key-sym a b)
+
+-- ---- Changing one key
+
+pub bool_cases : (b : Bool) → (b ≡ true) ⊎ (b ≡ false)
+bool_cases true = inl refl
+bool_cases false = inr refl
+
+mod _ (new_text : Option (List ℕ) → Option (List ℕ)) (new_inside : Tree → Tree) where
+  pub change_same : (name other : List ℕ) → same_key name other ≡ true → (tree : Tree)
+      → look_up other (change name new_text new_inside tree)
+        ≡ some (record {
+            text = new_text (node_text (look_up other tree));
+            inside = new_inside (node_inside (look_up other tree));
+          })
+  change_same name other same empty = rw same refl
+  change_same name other same (key k t i rest) =
+      elim (bool_cases (same_key k name)) [
+        | inl is ↦
+          let there : same_key k other ≡ true = same_key-left k name other is ∙ same in
+          rw is (rw there refl)
+        | inr isnt ↦
+          let there : same_key k other ≡ false =
+            same_key-sym k other ∙ sym (same_key-left name other k same) ∙ same_key-sym name k ∙ isnt in
+          rw isnt (rw there (change_same name other same rest))
+      ]
+
+  pub change_other : (name other : List ℕ) → same_key name other ≡ false → (tree : Tree)
+      → look_up other (change name new_text new_inside tree) ≡ look_up other tree
+  change_other name other differ empty = rw differ refl
+  change_other name other differ (key k t i rest) =
+      elim (bool_cases (same_key k name)) [
+        | inl is ↦
+          let there : same_key k other ≡ false = same_key-left k name other is ∙ differ in
+          rw is (rw there refl)
+        | inr isnt ↦ rw isnt (ap (cond (same_key k other) (some (record { text = t; inside = i }))) (change_other name other differ rest))
+      ]
+
+  pub change-names : (name : List ℕ) (tree : Tree)
+      → names (change name new_text new_inside tree) ≡ with_name name (names tree)
+  change-names name empty = refl
+  change-names name (key k t i rest) =
+      elim (bool_cases (same_key k name)) [
+        | inl is ↦ rw is refl
+        | inr isnt ↦
+          let later = change-names name rest in
+          elim (bool_cases (has_name (names rest) name)) [
+            | inl has ↦ rw (isnt, later, has) refl
+            | inr lacks ↦ rw (isnt, later, lacks) refl
+          ]
+      ]
+
+-- ---- Laying a block on top
+
+pub inherit-names : (keys : Keys) (tree : Tree) → names (inherit keys tree) ≡ with_names keys (names tree)
+inherit-names end tree = refl
+inherit-names (text name value rest) tree =
+    inherit-names rest (change name (λ _. some value) (λ inside. inside) tree)
+      ∙ ap (with_names rest) (change-names (λ _. some value) (λ inside. inside) name tree)
+inherit-names (block name inside rest) tree =
+    inherit-names rest (change name (λ below. below) (inherit inside) tree)
+      ∙ ap (with_names rest) (change-names (λ below. below) (inherit inside) name tree)
+
+-- The last text that some keys have for a name, or else the one from below.
+abbrev pub last_text : (name : List ℕ) → Keys → (below : Option (List ℕ)) → Option (List ℕ)
+last_text _ end below = below
+last_text name (text other value rest) below = last_text name rest (cond (same_key other name) (some value) below)
+last_text name (block _ _ rest) below = last_text name rest below
+
+-- All blocks that some keys have for a name, laid in order onto the one from below.
+abbrev pub all_blocks : (name : List ℕ) → Keys → (below : Tree) → Tree
+all_blocks _ end below = below
+all_blocks name (text _ _ rest) below = all_blocks name rest below
+all_blocks name (block other inside rest) below =
+    all_blocks name rest (cond (same_key other name) (inherit inside below) below)
+
+-- An item's own text wins over its prefabs', whatever those say.
+pub top_text_wins : (name : List ℕ) (top : Keys) (below : Tree)
+    → text_behind name (inherit top below) ≡ last_text name top (text_behind name below)
+top_text_wins name end below = refl
+top_text_wins name (text other value rest) below =
+    top_text_wins name rest (change other (λ _. some value) (λ inside. inside) below)
+      ∙ ap (last_text name rest)
+          (elim (bool_cases (same_key other name)) [
+            | inl is ↦ ap node_text (change_same (λ _. some value) (λ inside. inside) other name is below) ∙ rw is refl
+            | inr isnt ↦ ap node_text (change_other (λ _. some value) (λ inside. inside) other name isnt below) ∙ rw isnt refl
+          ])
+top_text_wins name (block other inside rest) below =
+    top_text_wins name rest (change other (λ below. below) (inherit inside) below)
+      ∙ ap (last_text name rest)
+          (elim (bool_cases (same_key other name)) [
+            | inl is ↦ ap node_text (change_same (λ below. below) (inherit inside) other name is below)
+            | inr isnt ↦ ap node_text (change_other (λ below. below) (inherit inside) other name isnt below)
+          ])
+
+-- An item's own block, such as `attributes`, lies on that of its prefabs in the same way.
+pub blocks_lie_on_blocks : (name : List ℕ) (top : Keys) (below : Tree)
+    → behind name (inherit top below) ≡ all_blocks name top (behind name below)
+blocks_lie_on_blocks name end below = refl
+blocks_lie_on_blocks name (text other value rest) below =
+    blocks_lie_on_blocks name rest (change other (λ _. some value) (λ inside. inside) below)
+      ∙ ap (all_blocks name rest)
+          (elim (bool_cases (same_key other name)) [
+            | inl is ↦ ap node_inside (change_same (λ _. some value) (λ inside. inside) other name is below)
+            | inr isnt ↦ ap node_inside (change_other (λ _. some value) (λ inside. inside) other name isnt below)
+          ])
+blocks_lie_on_blocks name (block other inside rest) below =
+    blocks_lie_on_blocks name rest (change other (λ below. below) (inherit inside) below)
+      ∙ ap (all_blocks name rest)
+          (elim (bool_cases (same_key other name)) [
+            | inl is ↦ ap node_inside (change_same (λ below. below) (inherit inside) other name is below) ∙ rw is refl
+            | inr isnt ↦ ap node_inside (change_other (λ below. below) (inherit inside) other name isnt below) ∙ rw isnt refl
+          ])
+
+-- ---- From the top down or from the bottom up
+
+pub piled-append : (one other : List Keys) (tree : Tree) → piled (one ++ other) tree ≡ piled other (piled one tree)
+piled-append [] _ _ = refl
+piled-append (layer ∷ one) other tree = piled-append one other (inherit layer tree)
+
+pub piled-reverse : (layers : List Keys) → piled (reverse layers) empty ≡ merged layers
+piled-reverse [] = refl
+piled-reverse (top ∷ below) =
+    ap (λ all. piled all empty) (reverse-cons top below)
+      ∙ piled-append (reverse below) [ top ] empty
+      ∙ ap (inherit top) (piled-reverse below)
+
+pub layers-append : (views others : List View) (one other : List Keys)
+    → AreLayers views one → AreLayers others other → AreLayers (views ++ others) (one ++ other)
+layers-append [] _ [] _ _ more = more
+layers-append (_ ∷ views) others (_ ∷ one) other (first, rest) more = (first, layers-append views others one other rest more)
+layers-append [] _ (_ ∷ _) _ are _ = absurd are
+layers-append (_ ∷ _) _ [] _ are _ = absurd are
+
+pub layers-reverse : (views : List View) (layers : List Keys) → AreLayers views layers → AreLayers (reverse views) (reverse layers)
+layers-reverse [] [] _ = tt
+layers-reverse (view ∷ views) (layer ∷ layers) (first, rest) =
+    subst (λ all. AreLayers all (reverse (layer ∷ layers))) (sym (reverse-cons view views))
+      (subst (AreLayers (reverse views ++ [ view ])) (sym (reverse-cons layer layers))
+        (layers-append (reverse views) [ view ] (reverse layers) [ layer ] (layers-reverse views layers rest) (first, tt)))
+layers-reverse [] (_ ∷ _) are = absurd are
+layers-reverse (_ ∷ _) [] are = absurd are

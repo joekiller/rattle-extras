@@ -1,0 +1,41 @@
+//! Whole numbers in the file.
+
+#![dialect(Rust)]
+
+use keyvalues::{Block, Item};
+
+/// The number that some digits write, or `None` if there is anything else in the text, or it is 2^32 or more.
+#[total]
+pub fn whole_number(text: &[u8]) -> Option<u32>
+    ensures { result ≡ specs.whole_number text.now }
+{
+    if text.is_empty() {
+        return None;
+    }
+    let mut number: u32 = 0;
+    for &byte in text {
+        if byte < b'0' || b'9' < byte {
+            return None;
+        }
+        number = number.checked_mul(10)?.checked_add((byte - b'0') as u32)?;
+    }
+    Some(number)
+}
+
+/// The blocks that have a number for a name, in order. The file lists items, effects, attributes and kinds of scores that way.
+#[total]
+pub(crate) fn numbered<'a>(section: Block<'a>) -> Vec<(u32, Block<'a>)>
+    ensures { (keys : specs.Keys) → section.entries.now ≡ specs.flat keys → specs.AreNumbered (specs.numbered keys) result }
+{
+    let mut blocks = Vec::new();
+    let mut left = section;
+    while let Some((name, item, rest)) = left.split_first() {
+        if let Item::Block(inside) = item {
+            if let Some(number) = whole_number(name) {
+                blocks.push((number, inside));
+            }
+        }
+        left = rest;
+    }
+    blocks
+}

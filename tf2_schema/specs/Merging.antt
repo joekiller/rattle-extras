@@ -1,0 +1,86 @@
+-- What several blocks say as one, after `MergeDefinitionPrefab` and `RecursiveInheritKeyValues` in Valve's
+-- `game/shared/econ/econ_item_schema.cpp`.
+
+from Prim.Native.Nat use ℕ
+from Rattle.keyvalues.specs.Document use Keys, block, end, flat, text
+from Rattle.keyvalues.specs.Finding use Behind, a_block, a_text, same_key
+from std.Bool use Bool, cond, false, true, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use Option, none, some
+
+-- Keys that stand once each. The game keeps the text and the block of a key apart, so a key can have both.
+pub data Tree : Type 0 where
+  empty : Tree
+  key : (name : List ℕ) (text : Option (List ℕ)) (inside rest : Tree) → Tree
+
+pub record Node : Type 0 where
+  pub text : Option (List ℕ)
+  pub inside : Tree
+
+-- Changes what stands behind a name, which comes last if it is new.
+abbrev pub change :
+  (name : List ℕ) (new_text : Option (List ℕ) → Option (List ℕ)) (new_inside : Tree → Tree) → Tree → Tree
+change name new_text new_inside empty = key name (new_text none) (new_inside empty) empty
+change name new_text new_inside (key other value inside rest) =
+    cond (same_key other name) (key other (new_text value) (new_inside inside) rest)
+      (key other value inside (change name new_text new_inside rest))
+
+-- Copies keys onto a tree, in order. A text replaces the text, and a block is copied onto the block.
+abbrev pub inherit : Keys → Tree → Tree
+inherit end tree = tree
+inherit (text name value rest) tree = inherit rest (change name (λ _. some value) (λ inside. inside) tree)
+inherit (block name inside rest) tree = inherit rest (change name (λ value. value) (inherit inside) tree)
+
+-- Blocks as one, the top one first.
+abbrev pub merged : (layers : List Keys) → Tree
+merged [] = empty
+merged (top ∷ below) = inherit top (merged below)
+
+-- The same with the bottom one first, onto what lies below.
+abbrev pub piled : (layers : List Keys) → Tree → Tree
+piled [] tree = tree
+piled (layer ∷ above) tree = piled above (inherit layer tree)
+
+-- ---- Looking in a tree
+
+abbrev pub look_up : (name : List ℕ) → Tree → Option Node
+look_up _ empty = none
+look_up name (key other value inside rest) =
+    cond (same_key other name) (some (record { text = value; inside = inside })) (look_up name rest)
+
+abbrev pub node_text : Option Node → Option (List ℕ)
+node_text none = none
+node_text (some node) = node.text
+
+abbrev pub node_inside : Option Node → Tree
+node_inside none = empty
+node_inside (some node) = node.inside
+
+abbrev pub text_behind : (name : List ℕ) → Tree → Option (List ℕ)
+text_behind name tree = node_text (look_up name tree)
+
+abbrev pub behind : (name : List ℕ) → Tree → Tree
+behind name tree = node_inside (look_up name tree)
+
+abbrev pub names : Tree → List (List ℕ)
+names empty = []
+names (key name _ _ rest) = name ∷ names rest
+
+-- What stands behind a key once it comes again.
+abbrev pub changed : Behind → Option Node → Node
+changed (a_text value) below = record { text = some value; inside = node_inside below }
+changed (a_block inside) below = record { text = node_text below; inside = inherit inside (node_inside below) }
+
+-- ---- The names of some keys, each once
+
+abbrev pub has_name : List (List ℕ) → (name : List ℕ) → Bool
+has_name [] _ = false
+has_name (other ∷ rest) name = same_key other name || has_name rest name
+
+abbrev pub with_name : (name : List ℕ) → List (List ℕ) → List (List ℕ)
+with_name name others = cond (has_name others name) others (others ++ [ name ])
+
+abbrev pub with_names : Keys → List (List ℕ) → List (List ℕ)
+with_names end others = others
+with_names (text name _ rest) others = with_names rest (with_name name others)
+with_names (block name _ rest) others = with_names rest (with_name name others)

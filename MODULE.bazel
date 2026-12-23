@@ -1,4 +1,4 @@
-"""General-purpose crates for Rattle."""
+"""Crates for Rattle."""
 
 module(name = "rattle_extras")
 

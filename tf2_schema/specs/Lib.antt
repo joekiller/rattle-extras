@@ -1,0 +1,20 @@
+-- What the contracts of this crate mean. A byte is a number below 256, and text is its bytes. `Merging` says how blocks lie on each other,
+-- `Prefabs` which ones an item lies on, and `Sections` and `Naming` what the rest of the files say.
+
+pub mod Lemmas
+pub mod Merging
+pub mod Naming
+pub mod Numbers
+pub mod Prefabs
+pub mod Sections
+pub mod Views
+
+pub from Merging use *
+pub from Naming use *
+pub from Numbers use *
+pub from Prefabs use *
+pub from Sections use *
+pub from Views use *
+pub from Rattle.keyvalues.specs.Document use Keys, flat
+pub from Rattle.keyvalues.specs.Finding use Behind, IsBehind, lowered, same_key
+pub from Rattle.core.specs.Text.Utf8 use encode, encode_all

@@ -1,0 +1,66 @@
+-- Whole numbers, and the blocks that have one for a name.
+
+from Prim.Native.Nat use ℕ, ◌+◌, ◌*◌, ◌-◌
+from Rattle.keyvalues.specs.Document use Keys, block, end, flat, text
+from Rattle.keyvalues.types use block-Block as View
+from RattleGenerated.Prelude use ⊤
+from native.Bool use eqb, leb, ltb
+from std.Bool use Bool, cond, false, not, ◌&&◌
+from std.List use List, [], ◌∷◌
+from std.Option use Option, none, some
+from std.Path use ◌≡◌
+
+-- 48 to 57 are the digits.
+abbrev pub is_digit : ℕ → Bool
+is_digit c = leb 48 c && leb c 57
+
+abbrev pub below_2_32 : ℕ → Option ℕ
+below_2_32 n = cond (ltb n 4294967296) (some n) none
+
+mod _ {A B : Type 0} where
+  abbrev pub then : Option A → (A → Option B) → Option B
+  then none _ = none
+  then (some it) next = next it
+
+-- The number that digits write after others that wrote `so_far`.
+abbrev pub number_after : (so_far : ℕ) → List ℕ → Option ℕ
+number_after so_far [] = some so_far
+number_after so_far (c ∷ rest) =
+    cond (is_digit c) (then (below_2_32 (so_far * 10 + (c - 48))) (λ now. number_after now rest)) none
+
+abbrev pub whole_number : List ℕ → Option ℕ
+whole_number [] = none
+whole_number (c ∷ rest) = number_after 0 (c ∷ rest)
+
+-- What the game takes for a yes.
+abbrev pub is_yes : Option ℕ → Bool
+is_yes none = false
+is_yes (some n) = not (eqb n 0)
+
+abbrev pub is_on : List ℕ → Bool
+is_on value = is_yes (whole_number value)
+
+-- ---- Blocks with numbers
+
+abbrev pub with_number : Option ℕ → Keys → List (ℕ × Keys) → List (ℕ × Keys)
+with_number none _ rest = rest
+with_number (some n) inside rest = (n, inside) ∷ rest
+
+abbrev pub numbered : Keys → List (ℕ × Keys)
+numbered end = []
+numbered (text _ _ rest) = numbered rest
+numbered (block name inside rest) = with_number (whole_number name) inside (numbered rest)
+
+-- What a function gives for each of some things, one by one.
+mod _ {A B : Type 0} where
+  abbrev pub AreAll : (A → B → Type 0) → List A → List B → Type 0
+  AreAll _ [] [] = ⊤
+  AreAll Is (said ∷ rest) (it ∷ others) = Is said it × AreAll Is rest others
+  AreAll _ [] (_ ∷ _) = ⊥
+  AreAll _ (_ ∷ _) [] = ⊥
+
+abbrev pub IsNumbered : (ℕ × Keys) → (ℕ × View) → Type 0
+IsNumbered (n, keys) (m, view) = (m ≡ n) × (view.entries.now ≡ flat keys)
+
+abbrev pub AreNumbered : List (ℕ × Keys) → List (ℕ × View) → Type 0
+AreNumbered = AreAll IsNumbered

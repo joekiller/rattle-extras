@@ -1,0 +1,152 @@
+//! Several blocks read as one. `specs/Merging.antt` says how.
+
+#![dialect(Rust)]
+
+use keyvalues::{Block, Item};
+
+/// Blocks that lie on top of each other and are read as one, as an item lies on the prefabs that it names.
+///
+/// Nothing is copied. A key is looked up in each block, from the bottom to the top, and what it finds is put together the way that the
+/// game does when it copies the blocks over each other: a text replaces the text below, and a block goes on top of the block below.
+pub struct Merged<'a> {
+    /// The first one is at the bottom.
+    pub(crate) layers: Vec<Block<'a>>,
+}
+
+/// What stands behind a key. The game keeps a text and a block apart, so a key can have both if two layers disagree.
+pub struct Found<'a> {
+    pub text: Option<&'a [u8]>,
+    /// The keys behind this one, or none.
+    pub inside: Merged<'a>,
+}
+
+impl<'a> Merged<'a> {
+    /// What stands behind a key, or `None` if no block has it. As in the game, `a` to `z` match `A` to `Z`.
+    #[total]
+    pub fn get(&self, key: &[u8]) -> Option<Found<'a>>
+        ensures { (tree : specs.Tree) → specs.Shows self.now.layers tree → specs.IsFound (specs.look_up key.now tree) result }
+    {
+        let mut found = None;
+        for layer in &self.layers {
+            found = with_layer(found, *layer, key);
+        }
+        found
+    }
+
+    /// The text behind a key.
+    #[total]
+    pub fn text(&self, key: &[u8]) -> Option<&'a [u8]>
+        ensures { (tree : specs.Tree) → specs.Shows self.now.layers tree → specs.shown result ≡ specs.text_behind key.now tree }
+    {
+        match self.get(key) {
+            Some(found) => found.text,
+            None => None,
+        }
+    }
+
+    /// The keys behind a key, or none.
+    #[total]
+    pub fn inside(&self, key: &[u8]) -> Merged<'a>
+        ensures { (tree : specs.Tree) → specs.Shows self.now.layers tree → specs.Shows result.layers (specs.behind key.now tree) }
+    {
+        match self.get(key) {
+            Some(found) => found.inside,
+            None => Merged { layers: Vec::new() },
+        }
+    }
+
+    /// Each key once, in the order in which they first come from the bottom.
+    #[total]
+    pub fn names(&self) -> Vec<&'a [u8]>
+        ensures { (tree : specs.Tree) → specs.Shows self.now.layers tree → specs.each_shown result ≡ specs.names tree }
+    {
+        let mut names = Vec::new();
+        for layer in &self.layers {
+            add_names(&mut names, *layer);
+        }
+        names
+    }
+}
+
+/// What stands behind a key once one more block lies on top. `below` is what stood there before.
+#[total]
+fn with_layer<'a>(below: Option<Found<'a>>, layer: Block<'a>, key: &[u8]) -> Option<Found<'a>>
+    ensures { (tree : specs.Tree) (keys : specs.Keys) → specs.IsFound (specs.look_up key.now tree) below → layer.entries.now ≡ specs.flat keys → specs.IsFound (specs.look_up key.now (specs.inherit keys tree)) result }
+{
+    let mut found = below;
+    let mut left = layer;
+    while let Some((name, item, rest)) = left.split_first() {
+        if same_key(name, key) {
+            found = Some(with_item(found, item));
+        }
+        left = rest;
+    }
+    found
+}
+
+/// What stands behind a key once it comes again.
+#[total]
+fn with_item<'a>(below: Option<Found<'a>>, item: Item<'a>) -> Found<'a>
+    ensures { (behind : Option specs.Node) (it : specs.Behind) → specs.IsFound behind below → specs.IsBehind it item → specs.IsNode (specs.changed it behind) result }
+{
+    let mut found = match below {
+        Some(found) => found,
+        None => Found { text: None, inside: Merged { layers: Vec::new() } },
+    };
+    match item {
+        Item::Text(text) => found.text = Some(text),
+        Item::Block(inside) => found.inside.layers.push(inside),
+    }
+    found
+}
+
+/// Adds the keys of a block that aren't there yet.
+#[total]
+fn add_names<'a>(names: &mut Vec<&'a [u8]>, layer: Block<'a>)
+    ensures { (keys : specs.Keys) → layer.entries.now ≡ specs.flat keys → specs.each_shown names.new ≡ specs.with_names keys (specs.each_shown names.old) }
+{
+    let mut left = layer;
+    while let Some((name, _, rest)) = left.split_first() {
+        if !has_name(names, name) {
+            names.push(name);
+        }
+        left = rest;
+    }
+}
+
+#[total]
+fn has_name(names: &[&[u8]], name: &[u8]) -> bool
+    ensures { result ≡ specs.has_name (specs.each_shown names.now) name.now }
+{
+    for other in names {
+        if same_key(other, name) {
+            return true;
+        }
+    }
+    false
+}
+
+/// Whether two keys are the same but for the case of `a` to `z`.
+#[total]
+pub(crate) fn same_key(a: &[u8], b: &[u8]) -> bool
+    ensures { result ≡ specs.same_key a.now b.now }
+{
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut i = 0;
+    while i < a.len() {
+        if lowered(a[i]) != lowered(b[i]) {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+#[total]
+fn lowered(byte: u8) -> u8
+    ensures { result ≡ specs.lowered byte }
+{
+    if b'A' <= byte && byte <= b'Z' { byte + 32 } else { byte }
+}

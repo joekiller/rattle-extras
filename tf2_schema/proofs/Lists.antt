@@ -1,0 +1,209 @@
+-- Going through a list while making another, and what looking for a key in the file gives.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_next
+from Rattle.keyvalues.specs.Document use Keys, flat
+from Rattle.keyvalues.specs.Finding use Behind as SpecBehind
+from Rattle.keyvalues.specs.Finding use IsFound as IsThere
+from Rattle.keyvalues.specs.Finding use a_block, a_text
+from Rattle.keyvalues.types use block-Block as View
+from Rattle.keyvalues.types use block-Item as Behind
+from Rattle.keyvalues.types.block-Item use Block, Text
+from Rattle.tf2_schema.specs use
+    ARow, AreAll, AreKeys, AreLayers, AreNumbered, IsStacked, IsWorkedOut, Shows, Tree, behind, below_it, block_of,
+    each, each_shown, firsts, if_number, named, numbers, row, rows, same_bytes, stack, text_of, then, told, told_one,
+    with_defindex
+from Rattle.tf2_schema.types use merged-Merged as Merged
+from Rattle.tf2_schema.types use schema-Error as Error
+from Rattle.tf2_schema.types use sections-Row as Row
+from Rattle.tf2_schema.types use tables-Difference as Difference
+from Rattle.tf2_schema.types.schema-Error use CircularPrefabs
+from RattleGenerated.Prelude use Err, Ok, Result
+from RattleOwnership.References use RefValue
+from native.Bool use eqb
+from native.List use drop, get_elem?, length
+from std.Bool use false, ◌&&◌
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Logic use ◌≢◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+mod _ {A : Type 0} where
+  -- One more is done, and it gives `one`.
+  pub done_more : (before one rest : List A) {left all : List A} → left ≡ one ++ rest → before ++ left ≡ all → (before ++ one) ++ rest ≡ all
+  done_more before one rest split same = append_assoc before one rest ∙ ap (λ more. before ++ more) (sym split) ∙ same
+
+  -- One more is done, and it gives nothing.
+  pub done_none : (before : List A) {rest left all : List A} → left ≡ rest → before ++ left ≡ all → before ++ rest ≡ all
+  done_none before split same = ap (λ more. before ++ more) (sym split) ∙ same
+
+  pub all_done : (before : List A) {left all : List A} → left ≡ [] → before ++ left ≡ all → before ≡ all
+  all_done before nothing same = sym (append-nil before) ∙ ap (λ more. before ++ more) (sym nothing) ∙ same
+
+mod _ {A B : Type 0} {Is : A → B → Type 0} where
+  pub all_more : (said : List A) (its : List B) {one : A} {it : B} → AreAll Is said its → Is one it
+      → AreAll Is (said ++ [ one ]) (its ++ [ it ])
+  all_more [] [] _ is = (is, tt)
+  all_more (_ ∷ said) (_ ∷ its) (first, rest) is = (first, all_more said its rest is)
+  all_more [] (_ ∷ _) are _ = absurd are
+  all_more (_ ∷ _) [] are _ = absurd are
+
+  pub all_next : (said : List A) (its : List B) {it : B} {rest : List B} → AreAll Is said its → its ≡ it ∷ rest
+      → (one : A) × (left : List A) × Is one it × AreAll Is left rest × (said ≡ one ∷ left)
+  all_next [] [] _ is = absurd (grind only (is))
+  all_next [] (_ ∷ _) are _ = absurd are
+  all_next (_ ∷ _) [] are _ = absurd are
+  all_next (one ∷ left) (_ ∷ _) (first, more) is =
+      (one, left, subst (Is one) (grind only (is)) first, subst (AreAll Is left) (grind only (is)) more, refl)
+
+  pub all_none : (said : List A) (its : List B) → AreAll Is said its → its ≡ [] → said ≡ []
+  all_none [] _ _ _ = refl
+  all_none (_ ∷ _) [] are _ = absurd are
+  all_none (_ ∷ _) (_ ∷ _) _ is = absurd (grind only (is))
+
+-- ---- What stands behind a key of the file
+
+pub block_there : (behind : Option SpecBehind) {found : Option Behind} {it : Behind} {view : View}
+    → IsThere behind found → found ≡ some it → it ≡ Block view
+    → (inside : Keys) × (block_of behind ≡ some inside) × (view.entries.now ≡ flat inside)
+block_there none {found = none} _ is _ = absurd (grind only (is))
+block_there none {found = some _} wrong _ _ = absurd wrong
+block_there (some _) {found = none} wrong _ _ = absurd wrong
+block_there (some (a_block inside)) {found = some (Block _)} there is of_block = (inside, refl, grind only (there, is, of_block))
+block_there (some (a_block _)) {found = some (Text _)} wrong _ _ = absurd wrong
+block_there (some (a_text _)) {found = some (Block _)} wrong _ _ = absurd wrong
+block_there (some (a_text _)) {found = some (Text _)} _ is of_block = absurd (grind only (is, of_block))
+
+pub text_there : (behind : Option SpecBehind) {found : Option Behind} {it : Behind} {value : RefValue (List ℕ)}
+    → IsThere behind found → found ≡ some it → it ≡ Text value
+    → (text_of behind ≡ some value.now) × (block_of behind ≡ none)
+text_there none {found = none} _ is _ = absurd (grind only (is))
+text_there none {found = some _} wrong _ _ = absurd wrong
+text_there (some _) {found = none} wrong _ _ = absurd wrong
+text_there (some (a_text _)) {found = some (Text _)} there is of_text = (grind only (there, is, of_text), refl)
+text_there (some (a_text _)) {found = some (Block _)} wrong _ _ = absurd wrong
+text_there (some (a_block _)) {found = some (Text _)} wrong _ _ = absurd wrong
+text_there (some (a_block _)) {found = some (Block _)} _ is of_text = absurd (grind only (is, of_text))
+
+pub none_there : (behind : Option SpecBehind) {found : Option Behind} → IsThere behind found → found ≡ none → behind ≡ none
+none_there none _ _ = refl
+none_there (some _) {found = none} wrong _ = absurd wrong
+none_there (some _) {found = some _} _ is = absurd (grind only (is))
+
+pub keys_there : (keys : Option Keys) {found : Option View} {view : View} → AreKeys keys found → found ≡ some view
+    → (inside : Keys) × (keys ≡ some inside) × (view.entries.now ≡ flat inside)
+keys_there none {found = none} _ is = absurd (grind only (is))
+keys_there none {found = some _} wrong _ = absurd wrong
+keys_there (some _) {found = none} wrong _ = absurd wrong
+keys_there (some inside) {found = some _} are is = (inside, refl, grind only (are, is))
+
+pub no_keys : (keys : Option Keys) {found : Option View} → AreKeys keys found → found ≡ none → keys ≡ none
+no_keys none _ _ = refl
+no_keys (some _) {found = none} wrong _ = absurd wrong
+no_keys (some _) {found = some _} _ is = absurd (grind only (is))
+
+-- ---- Items
+
+pub firsts_are : (said : List (ℕ × Keys)) (its : List (ℕ × View)) → AreNumbered said its → firsts its ≡ numbers said
+firsts_are [] [] _ = refl
+firsts_are ((n, _) ∷ said) ((m, _) ∷ its) ((same, _), rest) = grind only (same, firsts_are said its rest)
+firsts_are [] (_ ∷ _) are = absurd are
+firsts_are (_ ∷ _) [] are = absurd are
+
+pub found_defindex : (n defindex : ℕ) (own : Keys) (rest : List (ℕ × Keys)) → n ≡ defindex
+    → with_defindex defindex ((n, own) ∷ rest) ≡ some own
+found_defindex n defindex own rest same = grind only (same)
+
+pub other_defindex : (n defindex : ℕ) (own : Keys) (rest : List (ℕ × Keys)) → ¬ (n ≡ defindex)
+    → with_defindex defindex ((n, own) ∷ rest) ≡ with_defindex defindex rest
+other_defindex n defindex own rest differ = grind only (differ)
+
+pub worked_err : (tree : Option Tree) {result : Result Merged Error} {error : Error} → IsWorkedOut tree result → result ≡ Err error
+    → (tree ≡ none) × (error ≡ CircularPrefabs)
+worked_err none {result = Err _} is same = (refl, grind only (is, same))
+worked_err none {result = Ok _} wrong _ = absurd wrong
+worked_err (some _) {result = Err _} wrong _ = absurd wrong
+worked_err (some _) {result = Ok _} _ same = absurd (grind only (same))
+
+pub worked_ok : (tree : Option Tree) {result : Result Merged Error} {found : Merged} → IsWorkedOut tree result → result ≡ Ok found
+    → (it : Tree) × (tree ≡ some it) × Shows found.layers it
+worked_ok (some it) {result = Ok _} is same = (it, refl, subst (λ (all : Merged). Shows all.layers it) (grind only (same)) is)
+worked_ok (some _) {result = Err _} wrong _ = absurd wrong
+worked_ok none {result = Ok _} wrong _ = absurd wrong
+worked_ok none {result = Err _} _ same = absurd (grind only (same))
+
+pub stacked_ok : (layers : Option (List Keys)) (before after : List View) {result : Result (Unit {0}) Error} {it : Unit {0}}
+    → IsStacked layers before after result → result ≡ Ok it
+    → (more : List Keys) × (added : List View) × (layers ≡ some more) × (after ≡ before ++ added) × AreLayers added more
+stacked_ok (some more) _ _ {result = Ok _} (added, is, are) _ = (more, added, refl, is, are)
+stacked_ok (some _) _ _ {result = Err _} wrong _ = absurd wrong
+stacked_ok none _ _ {result = Ok _} wrong _ = absurd wrong
+stacked_ok none _ _ {result = Err _} _ same = absurd (grind only (same))
+
+-- The first of some prefabs is done, and gave `more`.
+pub each_step : (f : Keys → Option (List Keys)) (found more : List Keys) (layer : Keys) (left : List Keys) → f layer ≡ some more
+    → then (each f left) (λ others. some ((found ++ more) ++ others)) ≡ then (each f (layer ∷ left)) (λ others. some (found ++ others))
+each_step f found more layer left gives =
+    go (each f left)
+      ∙ ap (λ first. then (then first (λ one. then (each f left) (λ others. some (one ++ others)))) (λ others. some (found ++ others)))
+          (sym gives)
+  where
+    go : (others : Option (List Keys)) → then others (λ all. some ((found ++ more) ++ all))
+        ≡ then (then others (λ all. some (more ++ all))) (λ all. some (found ++ all))
+    go none = refl
+    go (some all) = ap some (append_assoc found more all)
+
+-- ---- Rows
+
+pub rows-append : (one other : List Row) → rows (one ++ other) ≡ rows one ++ rows other
+rows-append [] _ = refl
+rows-append (it ∷ one) other = ap (λ rest. row it ∷ rest) (rows-append one other)
+
+pub told-append : (one other : List Difference) → told (one ++ other) ≡ told one ++ told other
+told-append [] _ = refl
+told-append (it ∷ one) other = ap (λ rest. told_one it ∷ rest) (told-append one other)
+
+pub different_length : (a b : List ℕ) → length a ≢ length b → false ≡ same_bytes a b
+different_length [] [] differ = absurd (differ refl)
+different_length [] (_ ∷ _) _ = refl
+different_length (_ ∷ _) [] _ = refl
+different_length (a ∷ more) (b ∷ others) differ =
+    let step : length more ≢ length others = λ same. differ (ap suc same) in
+    let rest = different_length more others step in
+    grind only (rest)
+
+pub next_same : (a b : List ℕ) (i : ℕ) {x y : ℕ} → get_elem? a i ≡ some x → get_elem? b i ≡ some y
+    → same_bytes (drop i a) (drop i b) ≡ (eqb x y && same_bytes (drop (i + 1) a) (drop (i + 1) b))
+next_same a b i {x} {y} at_a at_b =
+    ap (λ left. same_bytes left (drop i b)) (drop_next a i at_a)
+      ∙ ap (same_bytes (x ∷ drop (i + 1) a)) (drop_next b i at_b)
+
+pub each_shown-length : (all : List (RefValue (List ℕ))) → length (each_shown all) ≡ length all
+each_shown-length [] = refl
+each_shown-length (_ ∷ rest) = ap suc (each_shown-length rest)
+
+-- One more key is done, and it is a row or none.
+pub row_done : (before : List Row) {now : List Row} {it : Row} {number : Option ℕ} {left rest all : List ARow}
+    → now ≡ before ++ [ it ] → left ≡ if_number number it.name.now rest → number ≡ some it.number
+    → rows before ++ left ≡ all → rows now ++ rest ≡ all
+row_done before {it} {rest} is split of_number same =
+    ap (λ all. rows all ++ rest) is
+      ∙ ap (λ all. all ++ rest) (rows-append before [ it ])
+      ∙ done_more (rows before) [ row it ] rest (split ∙ ap (λ number. if_number number it.name.now rest) of_number) same
+
+pub no_row_done : (before : List Row) {now : List Row} {name : List ℕ} {number : Option ℕ} {left rest all : List ARow}
+    → now ≡ before → left ≡ if_number number name rest → number ≡ none → rows before ++ left ≡ all → rows now ++ rest ≡ all
+no_row_done before {name} {rest} is split of_number same =
+    ap (λ all. rows all ++ rest) is
+      ∙ done_none (rows before) (split ∙ ap (λ number. if_number number name rest) of_number) same
+
+-- ---- One prefab more
+
+pub stack_is : (depth : ℕ) (prefabs : Option Keys) (own : Keys)
+    → then (each (below_it depth prefabs) (named prefabs own)) (λ below. some (own ∷ below)) ≡ stack depth prefabs own
+stack_is zero _ _ = refl
+stack_is (suc _) _ _ = refl
+
+pub below_is : (depth : ℕ) (prefabs : Option Keys) (own : Keys) → ¬ (depth ≡ 0) → below_it depth prefabs own ≡ stack (depth - 1) prefabs own
+below_is zero _ _ more = absurd (more refl)
+below_is (suc depth) prefabs own _ = ap (λ n. stack n prefabs own) omega

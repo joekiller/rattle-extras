@@ -1,0 +1,198 @@
+//! The game's texts: what `#TF_Weapon_Bat` says in `tf_english.txt`, and the war paints' names in `tf_proto_obj_defs_english.txt`.
+
+#![dialect(Rust)]
+
+use crate::numbers::whole_number;
+use crate::schema::block;
+use crate::sections::Row;
+use crate::tables::same_bytes;
+use keyvalues::{Block, Document, Item as Behind};
+
+/// A file of texts in one language, which borrows from the document that was read. Read that one with `escapes`, after [`utf8`].
+#[derive(Clone, Copy)]
+pub struct Texts<'a> {
+    tokens: Block<'a>,
+}
+
+impl<'a> Texts<'a> {
+    /// Finds the texts, which stand in `Tokens` inside of `lang`. `None` if there are none.
+    #[total]
+    pub fn read(document: &'a Document) -> Option<Texts<'a>>
+        ensures { (keys : specs.Keys) → document.now.entries ≡ specs.flat keys → specs.AreTexts (specs.tokens keys) result }
+    {
+        let lang = block(document.root(), b"lang")?;
+        Some(Texts { tokens: block(lang, b"Tokens")? })
+    }
+
+    /// What a text stands for. If it starts with `#`, it names one of these, and `None` says that there is no such one. Any other
+    /// text stands for itself.
+    #[total]
+    pub fn get(self, text: &'a [u8]) -> Option<&'a [u8]>
+        ensures { (tokens : specs.Keys) → self.tokens.entries.now ≡ specs.flat tokens → specs.shown result ≡ specs.meaning text.now tokens }
+    {
+        match text.split_first() {
+            Some((b'#', name)) => self.named(name),
+            _ => Some(text),
+        }
+    }
+
+    /// The text with this name, which has no `#`.
+    #[total]
+    pub fn named(self, name: &[u8]) -> Option<&'a [u8]>
+        ensures { (tokens : specs.Keys) → self.tokens.entries.now ≡ specs.flat tokens → specs.shown result ≡ specs.first_text name.now tokens }
+    {
+        crate::schema::text(self.tokens, name)
+    }
+
+    /// The name of an effect, such as Burning Flames for 13.
+    #[total]
+    pub fn effect(self, id: u32) -> Option<&'a [u8]>
+        ensures { (tokens : specs.Keys) → self.tokens.entries.now ≡ specs.flat tokens → specs.shown result ≡ specs.effect_name id tokens }
+    {
+        self.named(format!("Attrib_Particle{id}").as_bytes())
+    }
+
+    /// The war paints by number, as `paintkit_proto_def_index` and the `pk` of an item code count them. Their names stand behind keys such as
+    /// `9_290_field { field_number: 2 }`. Some of them were never released.
+    #[total]
+    pub fn war_paints(self) -> Vec<Row<'a>>
+        ensures { (tokens : specs.Keys) → self.tokens.entries.now ≡ specs.flat tokens → specs.AreRows (specs.war_paints tokens) result }
+    {
+        let mut rows = Vec::new();
+        let mut left = self.tokens;
+        while let Some((key, item, rest)) = left.split_first() {
+            if let Behind::Text(name) = item {
+                if let Some(number) = war_paint_number(key) {
+                    rows.push(Row { number, name });
+                }
+            }
+            left = rest;
+        }
+        rows
+    }
+}
+
+/// The number in a key such as `9_290_field { field_number: 2 }`.
+#[total]
+fn war_paint_number(key: &[u8]) -> Option<u32>
+    ensures { result ≡ specs.war_paint_number key.now }
+{
+    let rest = without_start(key, b"9_")?;
+    whole_number(without_end(rest, b"_field { field_number: 2 }")?)
+}
+
+#[total]
+fn without_start<'a>(text: &'a [u8], start: &[u8]) -> Option<&'a [u8]>
+    ensures { specs.shown result ≡ specs.without_start start.now text.now }
+{
+    if start.len() > text.len() {
+        return None;
+    }
+    let (front, rest) = text.split_at(start.len());
+    if same_bytes(front, start) { Some(rest) } else { None }
+}
+
+#[total]
+fn without_end<'a>(text: &'a [u8], end: &[u8]) -> Option<&'a [u8]>
+    ensures { specs.shown result ≡ specs.without_end end.now text.now }
+{
+    if end.len() > text.len() {
+        return None;
+    }
+    let (rest, back) = text.split_at(text.len() - end.len());
+    if same_bytes(back, end) { Some(rest) } else { None }
+}
+
+/// UTF-16 with the low byte first, as the game's texts are stored, in UTF-8. A mark at the start is left out, and half of a pair becomes
+/// U+FFFD. `None` if a byte is left over.
+#[total]
+pub fn utf8(text: &[u8]) -> Option<Vec<u8>>
+    ensures { result ≡ specs.utf8 text.now }
+{
+    let units = units(text)?;
+    let mut utf8 = Vec::new();
+    // The first half of a pair, if it came just before.
+    let mut high: Option<u32> = None;
+    let mut at_start = true;
+    for &unit in &units {
+        if at_start && unit == 0xFEFF {
+            at_start = false;
+            continue;
+        }
+        at_start = false;
+        if let Some(first) = high {
+            high = None;
+            if is_low(unit) {
+                push_utf8(&mut utf8, 0x10000 + (first - 0xD800) * 0x400 + (unit - 0xDC00));
+                continue;
+            }
+            push_utf8(&mut utf8, 0xFFFD);
+        }
+        if is_high(unit) {
+            high = Some(unit);
+        } else if is_low(unit) {
+            push_utf8(&mut utf8, 0xFFFD);
+        } else {
+            push_utf8(&mut utf8, unit);
+        }
+    }
+    if high.is_some() {
+        push_utf8(&mut utf8, 0xFFFD);
+    }
+    Some(utf8)
+}
+
+/// Two bytes at a time as one number, the low one first.
+#[total]
+fn units(text: &[u8]) -> Option<Vec<u32>>
+    ensures said { result ≡ specs.units text.now }
+    ensures below { (units : List ℕ) → result ≡ Some units → specs.AreBelow units }
+{
+    let mut units = Vec::new();
+    let mut low: Option<u8> = None;
+    for &byte in text {
+        match low {
+            None => low = Some(byte),
+            Some(first) => {
+                units.push(first as u32 + 256 * byte as u32);
+                low = None;
+            }
+        }
+    }
+    if low.is_some() { None } else { Some(units) }
+}
+
+#[total]
+fn is_high(unit: u32) -> bool
+    ensures { result ≡ specs.is_high unit }
+{
+    0xD800 <= unit && unit < 0xDC00
+}
+
+#[total]
+fn is_low(unit: u32) -> bool
+    ensures { result ≡ specs.is_low unit }
+{
+    0xDC00 <= unit && unit < 0xE000
+}
+
+#[total]
+fn push_utf8(utf8: &mut Vec<u8>, code: u32)
+    ensures { code < 1114112 → utf8.new ≡ utf8.old ++ specs.encode code }
+{
+    if code < 0x80 {
+        utf8.push(code as u8);
+    } else if code < 0x800 {
+        utf8.push((0xC0 + code / 0x40) as u8);
+        utf8.push((0x80 + code % 0x40) as u8);
+    } else if code < 0x10000 {
+        utf8.push((0xE0 + code / 0x1000) as u8);
+        utf8.push((0x80 + code / 0x40 % 0x40) as u8);
+        utf8.push((0x80 + code % 0x40) as u8);
+    } else {
+        utf8.push((0xF0 + code / 0x40000) as u8);
+        utf8.push((0x80 + code / 0x1000 % 0x40) as u8);
+        utf8.push((0x80 + code / 0x40 % 0x40) as u8);
+        utf8.push((0x80 + code % 0x40) as u8);
+    }
+}

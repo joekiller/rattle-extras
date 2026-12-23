@@ -1,6 +1,7 @@
 # rattle-extras
 
-General-purpose crates for [Rattle](https://github.com/anthropics/rattle), split out of a port of some Team Fortress 2 crates.
+Crates for [Rattle](https://github.com/anthropics/rattle), split out of a port of some Team Fortress 2 crates. All but `tf2_schema` are
+general-purpose.
 
 | Crate | What it does | Checked |
 |---|---|---|
@@ -8,6 +9,7 @@ General-purpose crates for [Rattle](https://github.com/anthropics/rattle), split
 | `repr_enum` | Enums with names and numbers | Proved safe, tested. Its enums can be proved, as described below |
 | `digest` | SHA-1, HMAC-SHA-1, Base64 and hexadecimal | Proved correct, as listed below, and tested |
 | `keyvalues` | Valve's KeyValues text, the format of `items_game.txt` | Proved correct, as listed below, and tested |
+| `tf2_schema` | Team Fortress 2's `items_game.txt` as types: items with their prefabs worked out, effects, attributes and ranks | Proved correct, as listed below, and tested |
 | `proved_hex` | Hexadecimal | Proved correct: decoding undoes encoding for any bytes |
 
 "Proved safe" means no undefined behavior. It doesn't mean that the answers are proved right. `bazel test //...` checks all of
@@ -76,6 +78,38 @@ Where it differs from the game, on purpose:
 - **Numbers** stay text.
 
 Some of the game's files are in UTF-16, such as `tf_english.txt`. Turn those into UTF-8 first.
+
+### What is proved of `tf2_schema`
+
+`specs/` says what each function gives, in terms of the keys that `keyvalues::parse` read, whose own contract says what those are for any
+text. The contracts hold for every file, also for one that makes no sense.
+
+- **Items:** `Schema::read`, `defindexes` and `item`. An item lies on the prefabs that it names, and those on theirs. `specs/Merging.antt`
+  says how blocks lie on each other: a text replaces the text below, a block goes on top of the block below, key by key, and `a` to `z` match
+  `A` to `Z`.
+- **The item's own keys win:** `lemmas/Layers.antt` proves it of that definition. What an item or a prefab says itself stands,
+  whatever the prefabs say, and any other key is as the prefabs have it.
+- **Circles:** an item is refused just if a prefab that it leads to leads back to itself, as `lemmas/Circles.antt` proves. So a file never
+  makes this run forever.
+- **Reading an item:** `get`, `text`, `inside` and `names` of `Merged`, and `can`, `attribute` and `number` of `Item`.
+- **The other sections:** `effects`, `attributes`, `score_types`, `levels`, `values`, `string_lookup` and `section`.
+- **Names:** `Texts::get` and `named` find the text that a name such as `#TF_Weapon_Bat` stands for, `effect` the name of an effect, and
+  `war_paints` the war paints by number.
+  `utf8` turns the text files' UTF-16 into UTF-8, for every file.
+- **Comparing tables:** `differences` gives just the rows that only one of two tables has, and nothing if they have the same rows.
+- **No panics:** none of these panics or runs forever, for any file.
+
+What no contract says:
+
+- That the game reads the file this way. The rules are those of Valve's public Source SDK, where `econ_item_schema.cpp` works prefabs out. They
+  were compared with a second reader, written in Python: for all 11,615 items of build 11191711 the two agree on all 463,697 texts.
+- How long an item takes. Prefabs that name two others, which name two others, and so on, double the work at each step. The real file goes
+  a few steps deep, and all of its items take 30 milliseconds.
+
+It differs from the game in two things. The game never comes back from prefabs in a circle, and this gives an error. The game takes `0.5` or
+`-1` for a yes or no as C++'s `atoi` does, and this takes whole numbers alone. The real file has only `0` and `1`.
+
+The crate has none of the game's files or data in it. It reads the ones that come with your copy of the game.
 
 ## Building
 

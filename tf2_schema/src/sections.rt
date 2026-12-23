@@ -1,0 +1,268 @@
+//! The other sections of the file: effects, attributes, scores and names for numbers. `specs/Sections.antt` says how.
+//!
+//! None of these has prefabs, so each is read straight from its block. Of a key that stands twice, the first one counts, as in the game.
+
+#![dialect(Rust)]
+
+use crate::merged::same_key;
+use crate::numbers::{numbered, whole_number};
+use crate::schema::{block, is_on, text, Schema};
+use keyvalues::{Block, Item as Behind};
+
+/// What an effect can be on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EffectKind {
+    /// `cosmetic_unusual_effects`
+    Cosmetic,
+    /// `weapon_unusual_effects`
+    Weapon,
+    /// `taunt_unusual_effects`
+    Taunt,
+    /// `killstreak_eyeglows`
+    Eyeglow,
+    /// Any other list of the file, such as `other_particles`
+    Other,
+}
+
+/// A particle effect, such as Burning Flames. [`Texts::effect`](crate::Texts::effect) has its name.
+#[derive(Clone, Copy)]
+pub struct Effect<'a> {
+    pub id: u32,
+    pub kind: EffectKind,
+    /// The particle system that shows it
+    pub system: Option<&'a [u8]>,
+}
+
+/// What an item can carry besides its keys, such as a paint.
+#[derive(Clone, Copy)]
+pub struct Attribute<'a> {
+    pub defindex: u32,
+    pub name: Option<&'a [u8]>,
+    pub class: Option<&'a [u8]>,
+    pub description_string: Option<&'a [u8]>,
+    pub description_format: Option<&'a [u8]>,
+    pub effect_type: Option<&'a [u8]>,
+    pub hidden: bool,
+    pub stored_as_integer: bool,
+    /// Whether items that differ in it are different goods on Steam's market
+    pub can_affect_market_name: bool,
+}
+
+/// What a strange item counts.
+#[derive(Clone, Copy)]
+pub struct ScoreType<'a> {
+    pub id: u32,
+    pub type_name: Option<&'a [u8]>,
+    /// The name of its [`Levels`]. Without one, those are `KillEaterRank`.
+    pub level_data: Option<&'a [u8]>,
+}
+
+/// The ranks that a score goes through.
+pub struct Levels<'a> {
+    pub name: &'a [u8],
+    pub levels: Vec<Level>,
+}
+
+/// One rank, which lasts while the score is below this one.
+#[derive(Clone, Copy)]
+pub struct Level {
+    pub level: u32,
+    pub score: Option<u32>,
+}
+
+/// A number and the name that the file gives it.
+#[derive(Clone, Copy)]
+pub struct Row<'a> {
+    pub number: u32,
+    pub name: &'a [u8],
+}
+
+impl<'a> Schema<'a> {
+    /// Every particle effect, in the file's order.
+    #[total]
+    pub fn effects(&self) -> Vec<Effect<'a>>
+        ensures { (root : specs.Keys) → specs.IsSchema root self.now → specs.AreEffects (specs.effects root) result }
+    {
+        let mut effects = Vec::new();
+        if let Some(lists) = block(self.root, b"attribute_controlled_attached_particles") {
+            let mut left = lists;
+            while let Some((name, item, rest)) = left.split_first() {
+                if let Behind::Block(list) = item {
+                    add_effects(&mut effects, effect_kind(name), list);
+                }
+                left = rest;
+            }
+        }
+        effects
+    }
+
+    /// Every attribute, in the file's order.
+    #[total]
+    pub fn attributes(&self) -> Vec<Attribute<'a>>
+        ensures { (root : specs.Keys) → specs.IsSchema root self.now → specs.AreAttributes (specs.attributes root) result }
+    {
+        let mut attributes = Vec::new();
+        for (defindex, keys) in self.numbered_in(b"attributes") {
+            attributes.push(Attribute {
+                defindex,
+                name: text(keys, b"name"),
+                class: text(keys, b"attribute_class"),
+                description_string: text(keys, b"description_string"),
+                description_format: text(keys, b"description_format"),
+                effect_type: text(keys, b"effect_type"),
+                hidden: has_on(keys, b"hidden"),
+                stored_as_integer: has_on(keys, b"stored_as_integer"),
+                can_affect_market_name: has_on(keys, b"can_affect_market_name"),
+            });
+        }
+        attributes
+    }
+
+    /// Every kind of score.
+    #[total]
+    pub fn score_types(&self) -> Vec<ScoreType<'a>>
+        ensures { (root : specs.Keys) → specs.IsSchema root self.now → specs.AreScoreTypes (specs.score_types root) result }
+    {
+        let mut kinds = Vec::new();
+        for (id, keys) in self.numbered_in(b"kill_eater_score_types") {
+            kinds.push(ScoreType { id, type_name: text(keys, b"type_name"), level_data: text(keys, b"level_data") });
+        }
+        kinds
+    }
+
+    /// Every list of ranks.
+    #[total]
+    pub fn levels(&self) -> Vec<Levels<'a>>
+        ensures { (root : specs.Keys) → specs.IsSchema root self.now → specs.AreLevels (specs.levels root) result }
+    {
+        let mut lists = Vec::new();
+        if let Some(section) = block(self.root, b"item_levels") {
+            let mut left = section;
+            while let Some((name, item, rest)) = left.split_first() {
+                if let Behind::Block(list) = item {
+                    lists.push(Levels { name, levels: levels_in(list) });
+                }
+                left = rest;
+            }
+        }
+        lists
+    }
+
+    /// The names in a section whose blocks have a number as their `value`: `qualities` and `rarities`.
+    #[total]
+    pub fn values(&self, section: &[u8]) -> Vec<Row<'a>>
+        ensures { (root : specs.Keys) → specs.IsSchema root self.now → specs.AreRows (specs.values section.now root) result }
+    {
+        let mut rows = Vec::new();
+        if let Some(section) = block(self.root, section) {
+            let mut left = section;
+            while let Some((name, item, rest)) = left.split_first() {
+                if let Behind::Block(keys) = item {
+                    if let Some(number) = number_in(keys, b"value") {
+                        rows.push(Row { number, name });
+                    }
+                }
+                left = rest;
+            }
+        }
+        rows
+    }
+
+    /// The names that an attribute's numbers stand for, from a table in `string_lookups`, such as `SPELL: set item tint RGB`.
+    #[total]
+    pub fn string_lookup(&self, table: &[u8]) -> Vec<Row<'a>>
+        ensures { (root : specs.Keys) → specs.IsSchema root self.now → specs.AreRows (specs.string_lookup table.now root) result }
+    {
+        let mut rows = Vec::new();
+        if let Some(tables) = block(self.root, b"string_lookups") {
+            if let Some(table) = block(tables, table) {
+                let mut left = table;
+                while let Some((number, item, rest)) = left.split_first() {
+                    if let Behind::Text(name) = item {
+                        if let Some(number) = whole_number(number) {
+                            rows.push(Row { number, name });
+                        }
+                    }
+                    left = rest;
+                }
+            }
+        }
+        rows
+    }
+
+    /// Any section, as it stands in the file. `item_collections` and `item_sets` are two of those that have no type here.
+    #[total]
+    pub fn section(&self, name: &[u8]) -> Option<Block<'a>>
+        ensures { (root : specs.Keys) → specs.IsSchema root self.now → specs.AreKeys (specs.block_behind name.now root) result }
+    {
+        block(self.root, name)
+    }
+
+    #[total]
+    fn numbered_in(&self, section: &[u8]) -> Vec<(u32, Block<'a>)>
+        ensures { (root : specs.Keys) → specs.IsSchema root self.now → specs.AreNumbered (specs.numbered_in section.now root) result }
+    {
+        match block(self.root, section) {
+            Some(section) => numbered(section),
+            None => Vec::new(),
+        }
+    }
+}
+
+#[total]
+fn effect_kind(list: &[u8]) -> EffectKind
+    ensures { result ≡ specs.effect_kind list.now }
+{
+    if same_key(list, b"cosmetic_unusual_effects") {
+        EffectKind::Cosmetic
+    } else if same_key(list, b"weapon_unusual_effects") {
+        EffectKind::Weapon
+    } else if same_key(list, b"taunt_unusual_effects") {
+        EffectKind::Taunt
+    } else if same_key(list, b"killstreak_eyeglows") {
+        EffectKind::Eyeglow
+    } else {
+        EffectKind::Other
+    }
+}
+
+#[total]
+fn add_effects<'a>(effects: &mut Vec<Effect<'a>>, kind: EffectKind, list: Block<'a>)
+    ensures { (keys : specs.Keys) (before : List specs.AnEffect) → list.entries.now ≡ specs.flat keys → specs.AreEffects before effects.old → specs.AreEffects (before ++ specs.effects_in kind (specs.numbered keys)) effects.new }
+{
+    for (id, keys) in numbered(list) {
+        effects.push(Effect { id, kind, system: text(keys, b"system") });
+    }
+}
+
+#[total]
+fn levels_in(list: Block<'_>) -> Vec<Level>
+    ensures { (keys : specs.Keys) → list.entries.now ≡ specs.flat keys → result ≡ specs.levels_in (specs.numbered keys) }
+{
+    let mut levels = Vec::new();
+    for (level, keys) in numbered(list) {
+        levels.push(Level { level, score: number_in(keys, b"score") });
+    }
+    levels
+}
+
+/// The whole number behind the first such key.
+#[total]
+fn number_in(keys: Block<'_>, name: &[u8]) -> Option<u32>
+    ensures { (inside : specs.Keys) → keys.entries.now ≡ specs.flat inside → result ≡ specs.first_number name.now inside }
+{
+    match text(keys, name) {
+        Some(text) => whole_number(text),
+        None => None,
+    }
+}
+
+#[total]
+fn has_on(keys: Block<'_>, name: &[u8]) -> bool
+    ensures { (inside : specs.Keys) → keys.entries.now ≡ specs.flat inside → result ≡ specs.has_on name.now inside }
+{
+    match text(keys, name) {
+        Some(text) => is_on(text),
+        None => false,
+    }
+}

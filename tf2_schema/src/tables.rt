@@ -1,0 +1,63 @@
+//! Whether two tables say the same, such as the numbers of an enum and those of the file.
+
+#![dialect(Rust)]
+
+use crate::sections::Row;
+
+/// A row that only one of two tables has.
+#[derive(Clone, Copy)]
+pub enum Difference<'a> {
+    OnlyFirst(Row<'a>),
+    OnlySecond(Row<'a>),
+}
+
+/// The rows that only one of two tables has: first those of the first table, and then those of the second. If there are none, the tables
+/// have the same rows, though perhaps in another order.
+#[total]
+pub fn differences<'a>(first: &[Row<'a>], second: &[Row<'a>]) -> Vec<Difference<'a>>
+    ensures which { specs.told result ≡ specs.different (specs.rows first.now) (specs.rows second.now) }
+    ensures same { result ≡ [] ↔ specs.SameRows (specs.rows first.now) (specs.rows second.now) }
+{
+    let mut differences = Vec::new();
+    for &row in first {
+        if !has_row(second, row) {
+            differences.push(Difference::OnlyFirst(row));
+        }
+    }
+    for &row in second {
+        if !has_row(first, row) {
+            differences.push(Difference::OnlySecond(row));
+        }
+    }
+    differences
+}
+
+#[total]
+fn has_row(rows: &[Row<'_>], row: Row<'_>) -> bool
+    ensures { result ≡ specs.has_row (specs.rows rows.now) (specs.row row) }
+{
+    for other in rows {
+        if other.number == row.number && same_bytes(other.name, row.name) {
+            return true;
+        }
+    }
+    false
+}
+
+/// Whether two texts are the same.
+#[total]
+pub fn same_bytes(a: &[u8], b: &[u8]) -> bool
+    ensures { result ≡ specs.same_bytes a.now b.now }
+{
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut i = 0;
+    while i < a.len() {
+        if a[i] != b[i] {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}

@@ -1,0 +1,20 @@
+-- The game's text files: two bytes make a unit, and units make characters.
+
+from Prim.Native.Nat use ℕ, ◌<◌
+from Rattle.tf2_schema.specs use AreBelow, then
+from std.List use List, [], append_assoc, ◌++◌, ◌∷◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, sym, ◌≡◌
+
+-- ---- Two bytes
+
+pub below_more : (before : List ℕ) {unit : ℕ} → AreBelow before → unit < 65536 → AreBelow (before ++ [ unit ])
+below_more [] _ is = (is, tt)
+below_more (_ ∷ before) (first, rest) is = (first, below_more before rest is)
+
+-- The second byte is read, and makes a unit with the first.
+pub unit_made : (before : List ℕ) (unit : ℕ) (after : Option (List ℕ))
+    → then (then after (λ more. some (unit ∷ more))) (λ more. some (before ++ more))
+      ≡ then after (λ more. some ((before ++ [ unit ]) ++ more))
+unit_made _ _ none = refl
+unit_made before unit (some more) = ap some (sym (append_assoc before [ unit ] more))

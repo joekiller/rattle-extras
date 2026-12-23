@@ -38,3 +38,4 @@ check op_ex
 check repr_enum
 check digest
 check keyvalues
+check tf2_schema keyvalues

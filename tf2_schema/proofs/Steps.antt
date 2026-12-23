@@ -1,0 +1,168 @@
+-- One step of each loop, stated apart from the code.
+
+from Prim.Native.Nat use ℕ, ◌+◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_next
+from Rattle.keyvalues.specs.Document use Keys, block, end, flat, text
+from Rattle.keyvalues.specs.Finding use Behind as SpecBehind
+from Rattle.keyvalues.specs.Finding use IsBehind, IsFirst, a_block, a_text, lowered, same_key
+from Rattle.keyvalues.types use block-Block as View
+from Rattle.keyvalues.types use block-Item as Behind
+from Rattle.keyvalues.types.block-Item use Block, Text
+from Rattle.tf2_schema.specs use
+    AreLayers, IsFound, Node, Shows, Tree, change, changed, each_shown, empty, inherit, key_names, look_up,
+    node_inside, node_text, shown, with_name, with_names
+from Rattle.tf2_schema.specs.Lemmas.Layers use change_other, change_same, layers-append, piled-append
+from Rattle.tf2_schema.types use merged-Found as Found
+from RattleOwnership.References use RefValue
+from native.Bool use eqb
+from native.List use drop, get_elem?, length
+from std.Bool use false, true, ◌&&◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use ◌≢◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, ◌∙◌, ◌≡◌
+
+-- ---- Two keys
+
+pub other_length : (a b : List ℕ) → length a ≢ length b → false ≡ same_key a b
+other_length [] [] differ = absurd (differ refl)
+other_length [] (_ ∷ _) _ = refl
+other_length (_ ∷ _) [] _ = refl
+other_length (a ∷ more) (b ∷ others) differ =
+    let later : length more ≢ length others = λ same. differ (ap Prim.Native.Nat.suc same) in
+    let rest = other_length more others later in
+    grind only (rest)
+
+pub next_byte : (a b : List ℕ) (i : ℕ) {x y : ℕ} → get_elem? a i ≡ some x → get_elem? b i ≡ some y
+    → same_key (drop i a) (drop i b)
+      ≡ (eqb (lowered x) (lowered y) && same_key (drop (i + 1) a) (drop (i + 1) b))
+next_byte a b i {x} {y} at_a at_b =
+    ap (λ left. same_key left (drop i b)) (drop_next a i at_a)
+      ∙ ap (same_key (x ∷ drop (i + 1) a)) (drop_next b i at_b)
+
+-- ---- The first key of a block
+
+abbrev Split : Type 0
+Split = RefValue (List ℕ) × Behind × View
+
+-- Whether a key has a text or a block is what the code finds, so the keys start with that.
+pub first_is_text : (keys : Keys) {found : Option Split} {split : Split} {value : RefValue (List ℕ)}
+    → IsFirst keys found → found ≡ some split → split.1 ≡ Text value
+    → (rest : Keys) × (keys ≡ text split.0.now value.now rest) × (split.2.entries.now ≡ flat rest)
+first_is_text end {found = none} _ is _ = absurd (grind only (is))
+first_is_text end {found = some _} first _ _ = absurd first
+first_is_text (text _ _ _) {found = none} first _ _ = absurd first
+first_is_text (block _ _ _) {found = none} first _ _ = absurd first
+first_is_text (text name value rest) {found = some (_, Text _, _)} (same_name, same_value, left) is of_text =
+    (rest, grind only (is, of_text, same_name, same_value), grind only (is, left))
+first_is_text (text name value rest) {found = some (_, Block _, _)} (_, wrong, _) _ _ = absurd wrong
+first_is_text (block name inside rest) {found = some (_, Block _, _)} _ is of_text = absurd (grind only (is, of_text))
+first_is_text (block name inside rest) {found = some (_, Text _, _)} (_, wrong, _) _ _ = absurd wrong
+
+pub first_is_block : (keys : Keys) {found : Option Split} {split : Split} {view : View}
+    → IsFirst keys found → found ≡ some split → split.1 ≡ Block view
+    → (inside rest : Keys) × (keys ≡ block split.0.now inside rest) × (view.entries.now ≡ flat inside)
+      × (split.2.entries.now ≡ flat rest)
+first_is_block end {found = none} _ is _ = absurd (grind only (is))
+first_is_block end {found = some _} first _ _ = absurd first
+first_is_block (text _ _ _) {found = none} first _ _ = absurd first
+first_is_block (block _ _ _) {found = none} first _ _ = absurd first
+first_is_block (block name inside rest) {found = some (_, Block _, _)} (same_name, same_inside, left) is of_block =
+    (inside, rest, grind only (is, of_block, same_name), grind only (is, of_block, same_inside), grind only (is, left))
+first_is_block (block name inside rest) {found = some (_, Text _, _)} (_, wrong, _) _ _ = absurd wrong
+first_is_block (text name value rest) {found = some (_, Text _, _)} _ is of_block = absurd (grind only (is, of_block))
+first_is_block (text name value rest) {found = some (_, Block _, _)} (_, wrong, _) _ _ = absurd wrong
+
+abbrev pub with_first : (name : List ℕ) → SpecBehind → Keys → Keys
+with_first name (a_text value) rest = text name value rest
+with_first name (a_block inside) rest = block name inside rest
+
+pub first_key : (keys : Keys) {found : Option Split} {split : Split} → IsFirst keys found → found ≡ some split
+    → (it : SpecBehind) × (rest : Keys)
+      × IsBehind it split.1 × (split.2.entries.now ≡ flat rest) × (keys ≡ with_first split.0.now it rest)
+first_key end {found = none} _ is = absurd (grind only (is))
+first_key end {found = some _} first _ = absurd first
+first_key (text _ _ _) {found = none} first _ = absurd first
+first_key (block _ _ _) {found = none} first _ = absurd first
+first_key (text name value rest) {found = some (_, Text _, _)} {split = (_, Text _, _)} (same_name, same_value, left) is =
+    (a_text value, rest, grind only (is, same_value), grind only (is, left), grind only (is, same_name))
+first_key (text name value rest) {found = some (_, Text _, _)} {split = (_, Block _, _)} _ is = absurd (grind only (is))
+first_key (text name value rest) {found = some (_, Block _, _)} (_, wrong, _) _ = absurd wrong
+first_key (block name inside rest) {found = some (_, Block _, _)} {split = (_, Block _, _)} (same_name, same_inside, left) is =
+    (a_block inside, rest, grind only (is, same_inside), grind only (is, left), grind only (is, same_name))
+first_key (block name inside rest) {found = some (_, Block _, _)} {split = (_, Text _, _)} _ is = absurd (grind only (is))
+first_key (block name inside rest) {found = some (_, Text _, _)} (_, wrong, _) _ = absurd wrong
+
+-- ---- Laying that key on a tree
+
+abbrev pub put : (name : List ℕ) → SpecBehind → Tree → Tree
+put name (a_text value) tree = change name (λ _. some value) (λ inside. inside) tree
+put name (a_block inside) tree = change name (λ below. below) (inherit inside) tree
+
+pub put_first : (name : List ℕ) (it : SpecBehind) (rest : Keys) (tree : Tree)
+    → inherit (with_first name it rest) tree ≡ inherit rest (put name it tree)
+put_first _ (a_text _) _ _ = refl
+put_first _ (a_block _) _ _ = refl
+
+pub put_same : (name other : List ℕ) (it : SpecBehind) (tree : Tree) → same_key name other ≡ true
+    → look_up other (put name it tree) ≡ some (changed it (look_up other tree))
+put_same name other (a_text value) tree same = change_same (λ _. some value) (λ inside. inside) name other same tree
+put_same name other (a_block inside) tree same = change_same (λ below. below) (inherit inside) name other same tree
+
+pub put_other : (name other : List ℕ) (it : SpecBehind) (tree : Tree) → same_key name other ≡ false
+    → look_up other (put name it tree) ≡ look_up other tree
+put_other name other (a_text value) tree differ = change_other (λ _. some value) (λ inside. inside) name other differ tree
+put_other name other (a_block inside) tree differ = change_other (λ below. below) (inherit inside) name other differ tree
+
+pub names_first : (name : List ℕ) (it : SpecBehind) (rest : Keys) (others : List (List ℕ))
+    → with_names (with_first name it rest) others ≡ with_names rest (with_name name others)
+names_first _ (a_text _) _ _ = refl
+names_first _ (a_block _) _ _ = refl
+
+pub key_names_first : (name : List ℕ) (it : SpecBehind) (rest : Keys) → key_names (with_first name it rest) ≡ name ∷ key_names rest
+key_names_first _ (a_text _) _ = refl
+key_names_first _ (a_block _) _ = refl
+
+-- ---- Lists of views
+
+pub next_layer : (views : List View) (layers : List Keys) {view : View} {rest : List View} → AreLayers views layers → views ≡ view ∷ rest
+    → (layer : Keys) × (left : List Keys) × (view.entries.now ≡ flat layer) × AreLayers rest left × (layers ≡ layer ∷ left)
+next_layer [] _ _ is = absurd (grind only (is))
+next_layer (_ ∷ _) [] are _ = absurd are
+next_layer (_ ∷ views) (layer ∷ left) {rest} (first, more) is =
+    (layer, left, grind only (is, first), subst (λ all. AreLayers all left) (grind only (is)) more, refl)
+
+pub shows_more : (views : List View) (tree : Tree) (view : View) (keys : Keys) → Shows views tree → view.entries.now ≡ flat keys
+    → Shows (views ++ [ view ]) (inherit keys tree)
+shows_more views tree view keys (layers, are, is) here =
+    ( layers ++ [ keys ],
+      layers-append views [ view ] layers [ keys ] are (here, tt),
+      piled-append layers [ keys ] empty ∙ ap (inherit keys) is )
+
+pub shows_none : Shows [] empty
+shows_none = ([], tt, refl)
+
+pub each_shown-append : (one other : List (RefValue (List ℕ))) → each_shown (one ++ other) ≡ each_shown one ++ each_shown other
+each_shown-append [] _ = refl
+each_shown-append (it ∷ one) other = ap (λ rest. it.now ∷ rest) (each_shown-append one other)
+
+-- ---- What a function found
+
+pub found_node : (node : Option Node) {found : Found} → IsFound node (some found)
+    → (shown found.text ≡ node_text node) × Shows found.inside.layers (node_inside node)
+found_node none is = absurd is
+found_node (some _) is = is
+
+pub found_nothing : (node : Option Node) → IsFound node none → node ≡ none
+found_nothing none _ = refl
+found_nothing (some _) is = absurd is
+
+pub is_text : (it : SpecBehind) {found : RefValue (List ℕ)} → IsBehind it (Text found)
+    → (value : List ℕ) × (it ≡ a_text value) × (found.now ≡ value)
+is_text (a_text value) same = (value, refl, same)
+is_text (a_block _) wrong = absurd wrong
+
+pub is_block : (it : SpecBehind) {found : View} → IsBehind it (Block found)
+    → (inside : Keys) × (it ≡ a_block inside) × (found.entries.now ≡ flat inside)
+is_block (a_block inside) same = (inside, refl, same)
+is_block (a_text _) wrong = absurd wrong

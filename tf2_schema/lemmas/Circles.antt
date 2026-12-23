@@ -1,0 +1,275 @@
+-- Working out an item fails just if a prefab that it leads to leads back to itself.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌, ◌≤◌
+from Rattle.keyvalues.specs.Document use Keys, block, end, text
+from Rattle.keyvalues.specs.Finding use a_block, a_text, lookup, same_key
+from Rattle.tf2_schema.specs.Lemmas.Layers use same_key-left, same_key-sym
+from Rattle.tf2_schema.specs.Merging use Tree, merged
+from Rattle.tf2_schema.specs.Numbers use then
+from Rattle.tf2_schema.specs.Prefabs use
+    all_found, below_it, block_behind, block_of, each, enough, if_found, key_names, named, over_prefabs, prefab_names,
+    prefabs_in, stack, worked_out
+from native.Bool use eqb
+from native.List use length
+from std.Bool use Bool, cond, false, true, ◌&&◌, ◌||◌
+from std.List use List, [], append_assoc, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌, ◌≢◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ---- The words of the theorem
+
+pub data Among {A : Type 0} (it : A) : List A → Type 0 where
+  up_front : {rest : List A} → Among it (it ∷ rest)
+  further_on : {other : A} {rest : List A} → Among it rest → Among it (other ∷ rest)
+
+-- Each name of the path is one that the block before it names in `prefab`, and the next block is the prefab with that name.
+abbrev pub Leads : (prefabs from : Keys) → (path : List (List ℕ)) → (to : Keys) → Type 0
+Leads prefabs from [] to = from ≡ to
+Leads prefabs from (name ∷ path) to =
+    Among name (prefab_names from) × (next : Keys) × (block_behind name prefabs ≡ some next) × Leads prefabs next path to
+
+-- ---- A block that fails has a long path
+
+mod _ (f : Keys → Option (List Keys)) where
+  each_none : (all : List Keys) → each f all ≡ none → (it : Keys) × Among it all × (f it ≡ none)
+  each_none [] is = absurd (grind only (is))
+  each_none (it ∷ rest) is = go (f it) (each f rest) refl refl is (each_none rest)
+    where
+      go : (one others : Option (List Keys)) → f it ≡ one → each f rest ≡ others
+          → then one (λ first. then others (λ more. some (first ++ more))) ≡ none
+          → (each f rest ≡ none → (that : Keys) × Among that rest × (f that ≡ none))
+          → (that : Keys) × Among that (it ∷ rest) × (f that ≡ none)
+      go none _ is_one _ _ _ = (it, up_front, is_one)
+      go (some _) none _ is_others _ deeper = let (that, among, fails) = deeper is_others in (that, further_on among, fails)
+      go (some _) (some _) _ _ wrong _ = absurd (grind only (wrong))
+
+  each_some : (all : List Keys) {layers : List Keys} → each f all ≡ some layers → (it : Keys) → Among it all
+      → (own : List Keys) × (f it ≡ some own)
+  each_some [] _ _ among = elim among [ ]
+  each_some (it ∷ rest) {layers} is that among =
+      go (f it) (each f rest) refl refl is (λ (others : List Keys) is_others. each_some rest {layers = others} is_others) that among
+    where
+      go : (one others : Option (List Keys)) → f it ≡ one → each f rest ≡ others
+          → then one (λ first. then others (λ more. some (first ++ more))) ≡ some layers
+          → ((others : List Keys) → each f rest ≡ some others → (that : Keys) → Among that rest → (own : List Keys) × (f that ≡ some own))
+          → (that : Keys) → Among that (it ∷ rest) → (own : List Keys) × (f that ≡ some own)
+      go none _ _ _ wrong _ _ _ = absurd (grind only (wrong))
+      go (some _) none _ _ wrong _ _ _ = absurd (grind only (wrong))
+      go (some own) (some _) is_one _ _ _ _ up_front = (own, is_one)
+      go (some _) (some others) _ is_others _ deeper that (further_on among) = deeper others is_others that among
+
+-- A prefab that a block leads to has one of the names, and the other way round.
+found_named : (prefabs : Keys) (names : List (List ℕ)) (it : Keys) → Among it (all_found prefabs names)
+    → (name : List ℕ) × Among name names × (block_behind name prefabs ≡ some it)
+found_named _ [] _ among = elim among [ ]
+found_named prefabs (name ∷ names) it among = go (block_behind name prefabs) refl among (found_named prefabs names it)
+  where
+    go : (found : Option Keys) → block_behind name prefabs ≡ found → Among it (if_found found (all_found prefabs names))
+        → (Among it (all_found prefabs names) → (that : List ℕ) × Among that names × (block_behind that prefabs ≡ some it))
+        → (that : List ℕ) × Among that (name ∷ names) × (block_behind that prefabs ≡ some it)
+    go none _ among deeper = let (that, there, is) = deeper among in (that, further_on there, is)
+    go (some _) is up_front _ = (name, up_front, is)
+    go (some _) _ (further_on among) deeper = let (that, there, is) = deeper among in (that, further_on there, is)
+
+named_found : (prefabs : Keys) (names : List (List ℕ)) (name : List ℕ) {it : Keys} → Among name names
+    → block_behind name prefabs ≡ some it → Among it (all_found prefabs names)
+named_found prefabs [] _ among _ = elim among [ ]
+named_found prefabs (name ∷ names) _ {it} up_front is =
+    subst (λ found. Among it (if_found found (all_found prefabs names))) (sym is) up_front
+named_found prefabs (other ∷ names) name {it} (further_on among) is = go (block_behind other prefabs) (named_found prefabs names name among is)
+  where
+    go : (found : Option Keys) → Among it (all_found prefabs names) → Among it (if_found found (all_found prefabs names))
+    go none there = there
+    go (some _) there = further_on there
+
+then_none : {A : Type 0} (all : Option A) {f : A → List Keys} → then all (λ it. some (f it)) ≡ none → all ≡ none
+then_none none _ = refl
+then_none (some _) is = absurd (grind only (is))
+
+then_some : {A : Type 0} (all : Option A) {f : A → List Keys} {layers : List Keys} → then all (λ it. some (f it)) ≡ some layers
+    → (it : A) × (all ≡ some it)
+then_some none is = absurd (grind only (is))
+then_some (some it) _ = (it, refl)
+
+long_path : (depth : ℕ) (prefabs own : Keys) → stack depth (some prefabs) own ≡ none
+    → (path : List (List ℕ)) × (to : Keys) × Leads prefabs own path to × (length path ≡ suc depth)
+long_path zero prefabs own fails =
+    let (it, among, _) = each_none (λ _. none) (all_found prefabs (prefab_names own)) (then_none _ fails) in
+    let (name, there, is) = found_named prefabs (prefab_names own) it among in
+    ([ name ], it, (there, it, is, refl), refl)
+long_path (suc depth) prefabs own fails =
+    let (it, among, fails_too) =
+      each_none (stack depth (some prefabs)) (all_found prefabs (prefab_names own)) (then_none _ fails) in
+    let (name, there, is) = found_named prefabs (prefab_names own) it among in
+    let (path, to, leads, long) = long_path depth prefabs it fails_too in
+    (name ∷ path, to, (there, it, is, leads), ap suc long)
+
+-- ---- Numbers below a limit, more of them than the limit, have one twice
+
+abbrev has : List ℕ → ℕ → Bool
+has [] _ = false
+has (y ∷ ys) x = eqb y x || has ys x
+
+abbrev repeats : List ℕ → Bool
+repeats [] = false
+repeats (x ∷ xs) = has xs x || repeats xs
+
+-- Takes out the first `x`.
+abbrev without : ℕ → List ℕ → List ℕ
+without _ [] = []
+without x (y ∷ ys) = cond (eqb y x) ys (y ∷ without x ys)
+
+has-without : (x z : ℕ) (xs : List ℕ) → has (without x xs) z ≡ true → has xs z ≡ true
+has-without _ _ [] is = is
+has-without x z (y ∷ ys) is = grind (has-without x z ys)
+
+gone : (x : ℕ) (xs : List ℕ) → repeats xs ≡ false → has (without x xs) x ≡ false
+gone _ [] _ = refl
+gone x (y ∷ ys) is = grind (gone x ys)
+
+still_once : (x : ℕ) (xs : List ℕ) → repeats xs ≡ false → repeats (without x xs) ≡ false
+still_once _ [] _ = refl
+still_once x (y ∷ ys) is = grind (still_once x ys, has-without x y ys)
+
+one_less : (x : ℕ) (xs : List ℕ) → length xs ≤ suc (length (without x xs))
+one_less _ [] = omega
+one_less x (y ∷ ys) = grind (one_less x ys)
+
+no_more_than : (limit : ℕ) (xs : List ℕ) → repeats xs ≡ false → ((x : ℕ) → has xs x ≡ true → x < limit) → length xs ≤ limit
+no_more_than _ [] _ _ = omega
+no_more_than zero (x ∷ xs) _ below = absurd (omega only (below x grind))
+no_more_than (suc limit) (x ∷ xs) once below =
+    let all = x ∷ xs in
+    let fewer : length (without limit all) ≤ limit =
+      no_more_than limit (without limit all) (still_once limit all once)
+        λ z there.
+          let small : z < suc limit = below z (has-without limit z all there) in
+          let other : z ≢ limit = λ same. absurd (grind only (there, gone limit all once, same)) in
+          omega only (small, other) in
+    omega only (fewer, one_less limit all)
+
+-- ---- Where a name stands among the prefabs
+
+abbrev place : List ℕ → List (List ℕ) → ℕ
+place _ [] = 0
+place name (other ∷ rest) = cond (same_key other name) 0 (suc (place name rest))
+
+place_there : (name : List ℕ) (prefabs : Keys) {it : Keys} → block_behind name prefabs ≡ some it
+    → place name (key_names prefabs) < length (key_names prefabs)
+place_there name end is = absurd (grind only (is))
+place_there name (text other _ rest) is = grind (place_there name rest)
+place_there name (block other _ rest) is = grind (place_there name rest)
+
+both_same : (one other key : List ℕ) → same_key key one ≡ true → same_key key other ≡ true → (z : List ℕ) → same_key z one ≡ same_key z other
+both_same one other key is_one is_other z =
+    same_key-sym z one ∙ sym (same_key-left key one z is_one) ∙ same_key-left key other z is_other ∙ same_key-sym other z
+
+same_place : (one other : List ℕ) (prefabs : Keys) {it : Keys} → block_behind one prefabs ≡ some it
+    → place one (key_names prefabs) ≡ place other (key_names prefabs) → block_behind one prefabs ≡ block_behind other prefabs
+same_place one other end is _ = absurd (grind only (is))
+same_place one other (text key value rest) is same = grind (same_place one other rest)
+same_place one other (block key inside rest) is same = grind (same_place one other rest)
+
+abbrev places : (prefabs : Keys) → List (List ℕ) → List ℕ
+places _ [] = []
+places prefabs (name ∷ path) = place name (key_names prefabs) ∷ places prefabs path
+
+places_below : (prefabs from : Keys) (path : List (List ℕ)) {to : Keys} → Leads prefabs from path to
+    → (x : ℕ) → has (places prefabs path) x ≡ true → x < length (key_names prefabs)
+places_below _ _ [] _ _ is = absurd (grind only (is))
+places_below prefabs from (name ∷ path) (_, next, is_next, leads) x is =
+    let here = place_there name prefabs is_next in
+    let there = places_below prefabs next path leads x in
+    grind only (is, here, there)
+
+places-length : (prefabs : Keys) (path : List (List ℕ)) → length (places prefabs path) ≡ length path
+places-length _ [] = refl
+places-length prefabs (_ ∷ path) = ap suc (places-length prefabs path)
+
+-- ---- A path that comes to one place twice has a circle
+
+bool_cases : (b : Bool) → (b ≡ true) ⊎ (b ≡ false)
+bool_cases true = inl refl
+bool_cases false = inr refl
+
+-- The part of a path up to the prefab at this place.
+up_to : (prefabs from : Keys) (path : List (List ℕ)) {to : Keys} (name : List ℕ) (it : Keys) → block_behind name prefabs ≡ some it
+    → Leads prefabs from path to → has (places prefabs path) (place name (key_names prefabs)) ≡ true
+    → (one : List ℕ) × (more : List (List ℕ)) × Leads prefabs from (one ∷ more) it
+up_to _ _ [] _ _ _ _ is = absurd (grind only (is))
+up_to prefabs from (one ∷ path) name it is_it (among, next, is_next, leads) is =
+    elim (bool_cases (eqb (place one (key_names prefabs)) (place name (key_names prefabs)))) [
+      | inl same ↦
+        let same_block : some next ≡ some it =
+          sym is_next ∙ same_place one name prefabs is_next (grind only (same)) ∙ is_it in
+        (one, [], (among, next, is_next, grind only (same_block)))
+      | inr differ ↦
+        let (two, more, rest) = up_to prefabs next path name it is_it leads (grind only (is, differ)) in
+        (one, two ∷ more, (among, next, is_next, rest))
+    ]
+
+abbrev pub Circle : (prefabs own : Keys) → Type 0
+Circle prefabs own =
+    (path : List (List ℕ)) × (at : Keys) × (name : List ℕ) × (back : List (List ℕ))
+    × Leads prefabs own path at × Leads prefabs at (name ∷ back) at
+
+has_circle : (prefabs from : Keys) (path : List (List ℕ)) {to : Keys} → Leads prefabs from path to
+    → repeats (places prefabs path) ≡ true → Circle prefabs from
+has_circle _ _ [] _ is = absurd (grind only (is))
+has_circle prefabs from (name ∷ path) (among, next, is_next, leads) is =
+    elim (bool_cases (has (places prefabs path) (place name (key_names prefabs)))) [
+      | inl again ↦
+        let (one, more, back) = up_to prefabs next path name next is_next leads again in
+        ([ name ], next, one, more, (among, next, is_next, refl), back)
+      | inr once ↦
+        let (front, at, one, more, there, back) = has_circle prefabs next path leads (grind only (is, once)) in
+        (name ∷ front, at, one, more, (among, next, is_next, there), back)
+    ]
+
+pub fails_in_a_circle : (prefabs own : Keys) → stack (enough (some prefabs)) (some prefabs) own ≡ none → Circle prefabs own
+fails_in_a_circle prefabs own fails =
+    let (path, to, leads, long) = long_path (enough (some prefabs)) prefabs own fails in
+    elim (bool_cases (repeats (places prefabs path))) [
+      | inl twice ↦ has_circle prefabs own path leads twice
+      | inr once ↦
+        let few = no_more_than (length (key_names prefabs)) (places prefabs path) once (places_below prefabs own path leads) in
+        absurd (omega only (few, places-length prefabs path, long))
+    ]
+
+-- ---- A circle always fails
+
+-- If a block works out, so does each one on a path from it, with that much less depth.
+down : (depth : ℕ) (prefabs own : Keys) (path : List (List ℕ)) {to : Keys} {layers : List Keys} → Leads prefabs own path to
+    → stack depth (some prefabs) own ≡ some layers
+    → (less : ℕ) × (others : List Keys) × (less + length path ≡ depth) × (stack less (some prefabs) to ≡ some others)
+down depth prefabs own [] {layers} same is =
+    (depth, layers, omega, ap (stack depth (some prefabs)) (sym same) ∙ is)
+down zero prefabs own (name ∷ path) (among, next, is_next, _) is =
+    let (_, all) = then_some (each (λ _. none) (all_found prefabs (prefab_names own))) is in
+    let (_, wrong) =
+      each_some (λ _. none) (all_found prefabs (prefab_names own)) all next (named_found prefabs (prefab_names own) name among is_next) in
+    absurd (grind only (wrong))
+down (suc depth) prefabs own (name ∷ path) (among, next, is_next, leads) is =
+    let f = stack depth (some prefabs) in
+    let (_, all) = then_some (each f (all_found prefabs (prefab_names own))) is in
+    let (_, here) = each_some f (all_found prefabs (prefab_names own)) all next (named_found prefabs (prefab_names own) name among is_next) in
+    let (less, others, deep, there) = down depth prefabs next path leads here in
+    (less, others, omega only (deep), there)
+
+no_circle_works : (limit depth : ℕ) (prefabs at : Keys) (name : List ℕ) (back : List (List ℕ)) {layers : List Keys} → depth < limit
+    → Leads prefabs at (name ∷ back) at → stack depth (some prefabs) at ≡ some layers → ⊥
+no_circle_works zero _ _ _ _ _ below _ _ = absurd (omega only (below))
+no_circle_works (suc limit) depth prefabs at name back below circle is =
+    let (less, others, deep, again) = down depth prefabs at (name ∷ back) circle is in
+    let smaller : less < limit = omega only (below, deep) in
+    no_circle_works limit less prefabs at name back smaller circle again
+
+pub circles_fail : (depth : ℕ) (prefabs own : Keys) → Circle prefabs own → stack depth (some prefabs) own ≡ none
+circles_fail depth prefabs own (path, at, name, back, there, circle) = go (stack depth (some prefabs) own) refl
+  where
+    go : (found : Option (List Keys)) → stack depth (some prefabs) own ≡ found → stack depth (some prefabs) own ≡ none
+    go none is = is
+    go (some layers) is =
+        let (less, others, _, works) = down depth prefabs own path there is in
+        absurd (no_circle_works (suc less) less prefabs at name back omega circle works)

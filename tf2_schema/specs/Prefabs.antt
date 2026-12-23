@@ -1,0 +1,201 @@
+-- Which blocks an item lies on, after `MergeDefinitionPrefab` in Valve's `game/shared/econ/econ_item_schema.cpp`.
+
+from Prim.Native.Nat use suc, zero, ℕ
+from Rattle.keyvalues.specs.Document use Keys, block, end, flat, text
+from Rattle.keyvalues.specs.Finding use Behind, a_block, a_text, lookup
+from Rattle.keyvalues.types use block-Block as View
+from Rattle.tf2_schema.specs.Merging use Tree, behind, merged, node_text, look_up, text_behind
+from Rattle.tf2_schema.specs.Numbers use AreNumbered, is_yes, numbered, then, whole_number
+from Rattle.tf2_schema.specs.Views use AreLayers, Shows
+from Rattle.tf2_schema.types use merged-Merged as Merged
+from Rattle.tf2_schema.types use schema-Error as Error
+from Rattle.tf2_schema.types use schema-Item as Item
+from Rattle.tf2_schema.types use schema-Schema as Schema
+from Rattle.tf2_schema.types.schema-Error use CircularPrefabs, NoItemsGame
+from RattleGenerated.Prelude use Err, Ok, Result, ⊤
+from native.Bool use eqb
+from native.List use length
+from std.Bool use Bool, cond
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use Option, none, some
+from std.Path use ◌≡◌
+from package.text.TextBytes use bytes
+
+-- ---- Looking in the file
+
+abbrev pub block_of : Option Behind → Option Keys
+block_of none = none
+block_of (some (a_text _)) = none
+block_of (some (a_block inside)) = some inside
+
+abbrev pub text_of : Option Behind → Option (List ℕ)
+text_of none = none
+text_of (some (a_text value)) = some value
+text_of (some (a_block _)) = none
+
+-- Behind the first such key.
+abbrev pub block_behind : (name : List ℕ) → Keys → Option Keys
+block_behind name keys = block_of (lookup name keys)
+
+abbrev pub first_text : (name : List ℕ) → Keys → Option (List ℕ)
+first_text name keys = text_of (lookup name keys)
+
+abbrev pub key_names : Keys → List (List ℕ)
+key_names end = []
+key_names (text name _ rest) = name ∷ key_names rest
+key_names (block name _ rest) = name ∷ key_names rest
+
+-- ---- The prefabs that a block names
+
+-- A word that ended, if it has any letters.
+abbrev pub if_any : List ℕ → List (List ℕ) → List (List ℕ)
+if_any [] others = others
+if_any (c ∷ word) others = (c ∷ word) ∷ others
+
+-- What stands between spaces, where `word` came already.
+abbrev pub words_after : (word : List ℕ) → List ℕ → List (List ℕ)
+words_after word [] = if_any word []
+words_after word (c ∷ rest) = cond (eqb c 32) (if_any word (words_after [] rest)) (words_after (word ++ [ c ]) rest)
+
+abbrev pub words : List ℕ → List (List ℕ)
+words string = words_after [] string
+
+abbrev pub if_found : Option Keys → List Keys → List Keys
+if_found none others = others
+if_found (some prefab) others = prefab ∷ others
+
+abbrev pub all_found : (prefabs : Keys) → (names : List (List ℕ)) → List Keys
+all_found _ [] = []
+all_found prefabs (name ∷ names) = if_found (block_behind name prefabs) (all_found prefabs names)
+
+abbrev pub words_of : Option (List ℕ) → List (List ℕ)
+words_of none = []
+words_of (some string) = words string
+
+abbrev pub prefab_names : Keys → List (List ℕ)
+prefab_names keys = words_of (first_text (bytes "prefab") keys)
+
+abbrev pub named : (prefabs : Option Keys) → Keys → List Keys
+named none _ = []
+named (some prefabs) keys = all_found prefabs (prefab_names keys)
+
+-- ---- The blocks that one lies on
+
+-- What each of some blocks gives, one after another, if each gives something.
+abbrev pub each : (Keys → Option (List Keys)) → List Keys → Option (List Keys)
+each _ [] = some []
+each f (it ∷ rest) = then (f it) (λ first. then (each f rest) (λ others. some (first ++ others)))
+
+-- A block, and below it those that it leads to, the top one first. `none` if they lead more than `depth` steps down.
+abbrev pub stack : (depth : ℕ) → (prefabs : Option Keys) → Keys → Option (List Keys)
+stack zero prefabs own = then (each (λ _. none) (named prefabs own)) (λ below. some (own ∷ below))
+stack (suc depth) prefabs own = then (each (stack depth prefabs) (named prefabs own)) (λ below. some (own ∷ below))
+
+-- What a prefab gives that a block at this depth names.
+abbrev pub below_it : (depth : ℕ) → (prefabs : Option Keys) → Keys → Option (List Keys)
+below_it zero _ _ = none
+below_it (suc depth) prefabs own = stack depth prefabs own
+
+-- As many steps as there are prefabs, so that a block fails just if a prefab leads back to itself.
+abbrev pub enough : (prefabs : Option Keys) → ℕ
+enough none = 0
+enough (some prefabs) = length (key_names prefabs)
+
+abbrev pub prefabs_in : (root : Keys) → Option Keys
+prefabs_in root = block_behind (bytes "prefabs") root
+
+abbrev pub over_prefabs : (root own : Keys) → Option (List Keys)
+over_prefabs root own = stack (enough (prefabs_in root)) (prefabs_in root) own
+
+-- A block with its prefabs worked out.
+abbrev pub worked_out : (root own : Keys) → Option Tree
+worked_out root own = then (over_prefabs root own) (λ layers. some (merged layers))
+
+-- ---- Items
+
+abbrev pub numbered_blocks : Option Keys → List (ℕ × Keys)
+numbered_blocks none = []
+numbered_blocks (some keys) = numbered keys
+
+abbrev pub items : (root : Keys) → List (ℕ × Keys)
+items root = numbered_blocks (block_behind (bytes "items") root)
+
+abbrev pub numbers : List (ℕ × Keys) → List ℕ
+numbers [] = []
+numbers ((n, _) ∷ rest) = n ∷ numbers rest
+
+abbrev pub defindexes : (root : Keys) → List ℕ
+defindexes root = numbers (items root)
+
+abbrev pub with_defindex : ℕ → List (ℕ × Keys) → Option Keys
+with_defindex _ [] = none
+with_defindex defindex ((n, own) ∷ rest) = cond (eqb n defindex) (some own) (with_defindex defindex rest)
+
+-- Nothing if there is no such item, and `some none` if its prefabs go in a circle.
+abbrev pub item : (root : Keys) → (defindex : ℕ) → Option (Option Tree)
+item root defindex = then (with_defindex defindex (items root)) (λ own. some (worked_out root own))
+
+abbrev pub can : (capability : List ℕ) → Tree → Bool
+can capability tree = is_yes (then (text_behind capability (behind (bytes "capabilities") tree)) whole_number)
+
+abbrev pub or_else : Option (List ℕ) → Option (List ℕ) → Option (List ℕ)
+or_else none other = other
+or_else (some it) _ = some it
+
+abbrev pub attribute : (name : List ℕ) → Tree → Option (List ℕ)
+attribute name tree =
+    or_else (text_behind (bytes "value") (behind name (behind (bytes "attributes") tree)))
+      (text_behind name (behind (bytes "static_attrs") tree))
+
+abbrev pub attribute_number : (name : List ℕ) → Tree → Option ℕ
+attribute_number name tree = then (attribute name tree) whole_number
+
+-- ---- How the results of the functions are read
+
+abbrev pub firsts : List (ℕ × View) → List ℕ
+firsts [] = []
+firsts ((n, _) ∷ rest) = n ∷ firsts rest
+
+abbrev pub AreKeys : Option Keys → Option View → Type 0
+AreKeys none none = ⊤
+AreKeys (some keys) (some view) = view.entries.now ≡ flat keys
+AreKeys none (some _) = ⊥
+AreKeys (some _) none = ⊥
+
+abbrev pub IsSchema : (root : Keys) → Schema → Type 0
+IsSchema root schema =
+    (schema.root.entries.now ≡ flat root)
+    × AreKeys (prefabs_in root) schema.prefabs
+    × (schema.depth ≡ enough (prefabs_in root))
+    × AreNumbered (items root) schema.items
+
+abbrev pub IsReadAs : (root : Option Keys) → Result Schema Error → Type 0
+IsReadAs (some root) (Ok schema) = IsSchema root schema
+IsReadAs none (Err error) = error ≡ NoItemsGame
+IsReadAs (some _) (Err _) = ⊥
+IsReadAs none (Ok _) = ⊥
+
+abbrev pub IsRead : Keys → Result Schema Error → Type 0
+IsRead keys result = IsReadAs (block_behind (bytes "items_game") keys) result
+
+abbrev pub IsStacked : Option (List Keys) → (before after : List View) → Result (Unit {0}) Error → Type 0
+IsStacked (some layers) before after (Ok _) = (added : List View) × (after ≡ before ++ added) × AreLayers added layers
+IsStacked none _ _ (Err error) = error ≡ CircularPrefabs
+IsStacked (some _) _ _ (Err _) = ⊥
+IsStacked none _ _ (Ok _) = ⊥
+
+abbrev pub IsWorkedOut : Option Tree → Result Merged Error → Type 0
+IsWorkedOut (some tree) (Ok found) = Shows found.layers tree
+IsWorkedOut none (Err error) = error ≡ CircularPrefabs
+IsWorkedOut (some _) (Err _) = ⊥
+IsWorkedOut none (Ok _) = ⊥
+
+abbrev pub IsItem : (defindex : ℕ) → Option (Option Tree) → Result (Option Item) Error → Type 0
+IsItem _ none (Ok none) = ⊤
+IsItem defindex (some (some tree)) (Ok (some it)) = (it.defindex ≡ defindex) × Shows it.keys.layers tree
+IsItem _ (some none) (Err error) = error ≡ CircularPrefabs
+IsItem _ none (Ok (some _)) = ⊥
+IsItem _ none (Err _) = ⊥
+IsItem _ (some _) (Ok none) = ⊥
+IsItem _ (some none) (Ok (some _)) = ⊥
+IsItem _ (some (some _)) (Err _) = ⊥

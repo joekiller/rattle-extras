@@ -1,0 +1,685 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+pub mod Lists
+pub mod Steps
+pub mod Characters
+
+from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌-◌
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.keyvalues.specs.Document use Keys, end
+from Rattle.keyvalues.specs.Finding use IsBehind, lookup
+from Rattle.keyvalues.specs.Finding use IsFound as IsThere
+from Rattle.keyvalues.types use block-Block as View
+from Rattle.tf2_schema.crate.proofs.Characters use below_more, unit_made
+from Rattle.tf2_schema.crate.proofs.Lists use
+    all_done, all_more, all_next, all_none, below_is, block_there, different_length, done_more, done_none,
+    each_shown-length, each_step, firsts_are, found_defindex, keys_there, next_same, no_keys, no_row_done, none_there,
+    other_defindex, row_done, stack_is, stacked_ok, text_there, told-append, worked_err, worked_ok
+from Rattle.tf2_schema.crate.proofs.Steps use
+    each_shown-append, first_is_block, first_is_text, first_key, found_node, found_nothing, is_block, is_text,
+    key_names_first, names_first, next_byte, next_layer, other_length, put, put_first, put_other, put_same,
+    shows_more, shows_none
+from Rattle.tf2_schema.specs use
+    AnEffect, AreAttributes, AreBelow, AreEffects, AreLayers, AreLevels, AreNumbered, AreScoreTypes, IsFound, IsItem,
+    IsReadAs, IsWorkedOut, Shows, all_found, behind, below_it, block_behind, block_of, block_values, different, each,
+    each_shown, effects_in, enough, first_number, first_text, firsts, has_name, if_found, inherit, items, key,
+    key_names, level_lists, levels_in, look_up, lookup_rows, marked, merged, missing, named, node_inside, node_text,
+    numbered, numbered_blocks, piled, prefabs_in, row, rows, shown, stack, then, tokens, told, units_after,
+    war_paints, whole_number, with_defindex, with_name, with_names, with_number, worked_out
+from Rattle.tf2_schema.specs.Lemmas.Layers use inherit-names, layers-append, layers-reverse, piled-reverse
+from Rattle.tf2_schema.specs.Lemmas.Tables use none_different, nothing_told
+from Rattle.tf2_schema.types use merged-Merged as Merged
+from Rattle.tf2_schema.types use schema-Error as Error
+from Rattle.tf2_schema.types use schema-Item as Item
+from Rattle.tf2_schema.types use schema-Schema as Schema
+from Rattle.tf2_schema.types use sections-Level as Level
+from Rattle.tf2_schema.types.tables-Difference use OnlyFirst, OnlySecond
+from RattleGenerated.Prelude use Err, Ok, Result
+from native.List use length
+from package.text.TextBytes use bytes
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], append-nil, append_assoc, reverse, ◌++◌, ◌∷◌
+from std.Logic use inl, inr
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+use Rattle.tf2_schema.crate.needs as needs
+
+pub ruleset default_tactic = (auto, append-nil, append_assoc)
+
+-- ---- Keys
+
+pub merged-same_key-returns-then-len-len {𝓁} : needs.merged-same_key-returns-then-len-len-goal {𝓁}
+merged-same_key-returns-then-len-len known =
+    other_length known.args.a.now known.args.b.now
+      λ same. known.if-len-len.is (known.len.ensures.value ∙ same ∙ sym known.len-2.ensures.value)
+
+pub merged-same_key-returns-then-lowered-lowered {𝓁} : needs.merged-same_key-returns-then-lowered-lowered-goal {𝓁}
+merged-same_key-returns-then-lowered-lowered known =
+    let step = next_byte known.args.a.now known.args.b.now known.loop-i.i known.element-a.is known.element-b.is in
+    grind only
+      ( step,
+        known.loop-i.invariant,
+        known.if-lowered-lowered.is,
+        known.lowered.ensures.value,
+        known.lowered-2.ensures.value )
+
+pub merged-same_key-loop-i-preserved {𝓁} : needs.merged-same_key-loop-i-preserved-goal {𝓁}
+merged-same_key-loop-i-preserved known =
+    let step = next_byte known.args.a.now known.args.b.now known.loop-i.i known.element-a.is known.element-b.is in
+    grind (auto, step)
+
+-- ---- Merging
+
+pub merged-with_item-returns {𝓁} : needs.merged-with_item-returns-goal {𝓁}
+merged-with_item-returns known behind it below here =
+    let before : (shown known.match-below.found-text ≡ node_text behind)
+        × Shows known.match-below.found-inside-layers (node_inside behind) =
+      elim known.match-below.branch [
+        | inl way ↦ 
+          let (one, other) = found_node behind (subst (IsFound behind) way.in-Some.is below) in
+          (ap shown way.found-text-is ∙ one, subst (λ all. Shows all (node_inside behind)) (sym way.found-inside-layers-is) other)
+        | inr way ↦
+          let nothing : behind ≡ none = found_nothing behind (subst (IsFound behind) way.in-None.is below) in
+          ( ap shown way.found-text-is ∙ ap node_text (sym nothing),
+            subst (λ all. Shows all (node_inside behind)) (sym (way.found-inside-layers-is ∙ way.new.ensures.value))
+              (subst (λ it. Shows [] (node_inside it)) (sym nothing) shows_none) )
+      ] in
+    elim known.match-item.branch [
+      | inl way ↦
+        let (value, is, same) = is_text it (subst (IsBehind it) way.in-Text.is here) in
+        rw is
+          ( ap shown way.found-text-is ∙ ap some same,
+            subst (λ all. Shows all (node_inside behind)) (sym way.found-inside-layers-is) before.1 )
+      | inr way ↦
+        let (inside, is, same) = is_block it (subst (IsBehind it) way.in-Block.is here) in
+        rw is
+          ( ap shown way.found-text-is ∙ before.0,
+            subst (λ all. Shows all (inherit inside (node_inside behind)))
+              (sym (way.found-inside-layers-is ∙ way.push.ensures.value))
+              (shows_more known.match-below.found-inside-layers (node_inside behind) way.in-Block.field-0 inside before.1 same) )
+    ]
+
+pub merged-with_layer-loop-left-preserved {𝓁} : needs.merged-with_layer-loop-left-preserved-goal {𝓁}
+merged-with_layer-loop-left-preserved known tree keys below are =
+    let (so_far, rest, found, left, same) = known.loop-left.invariant tree keys below are in
+    let (it, after, behind, after_is, split) = first_key rest (known.split_first.ensures.value rest left) known.in-Some.is in
+    let name = known.in-Some.field-0.0.now in
+    let key = known.args.key.now in
+    ( put name it so_far,
+      after,
+      elim known.if-same_key.branch [
+        | inl way ↦
+          subst (IsFound (look_up key (put name it so_far))) (sym way.found-is)
+            (subst (λ node. IsFound node (some way.with_item.result))
+              (sym (put_same name key it so_far (sym known.same_key.ensures.value ∙ way.if-same_key.is)))
+              (way.with_item.ensures.value (look_up key so_far) it found behind))
+        | inr way ↦
+          subst (IsFound (look_up key (put name it so_far))) (sym way.found-is)
+            (subst (λ node. IsFound node known.loop-left.found)
+              (sym (put_other name key it so_far (sym known.same_key.ensures.value ∙ way.if-same_key.is)))
+              found)
+      ],
+      after_is,
+      sym (put_first name it after so_far) ∙ ap (λ all. inherit all so_far) (sym split) ∙ same )
+
+pub merged-impl-Merged-a-get-loop-layer-preserved {𝓁} : needs.merged-impl-Merged-a-get-loop-layer-preserved-goal {𝓁}
+merged-impl-Merged-a-get-loop-layer-preserved known tree shows =
+    let (so_far, above, found, are, same) = known.loop-layer.invariant tree shows in
+    let step : known.loop-layer.layer-iterator ≡ known.in-Some.field-0.now ∷ known.borrow-next.new = grind (auto) in
+    let (layer, left, here, more, split) = next_layer known.loop-layer.layer-iterator above are step in
+    ( inherit layer so_far,
+      left,
+      known.with_layer-found.ensures.value so_far layer found here,
+      more,
+      ap (λ all. piled all so_far) (sym split) ∙ same )
+
+pub merged-impl-Merged-a-names-loop-layer-preserved {𝓁} : needs.merged-impl-Merged-a-names-loop-layer-preserved-goal {𝓁}
+merged-impl-Merged-a-names-loop-layer-preserved known tree shows =
+    let (so_far, above, found, are, same) = known.loop-layer.invariant tree shows in
+    let step : known.loop-layer.layer-iterator ≡ known.in-Some.field-0.now ∷ known.borrow-next.new = grind (auto) in
+    let (layer, left, here, more, split) = next_layer known.loop-layer.layer-iterator above are step in
+    ( inherit layer so_far,
+      left,
+      known.add_names.ensures.value layer here ∙ ap (with_names layer) found ∙ sym (inherit-names layer so_far),
+      more,
+      ap (λ all. piled all so_far) (sym split) ∙ same )
+
+pub merged-impl-Merged-a-inside-returns {𝓁} : needs.merged-impl-Merged-a-inside-returns-goal {𝓁}
+merged-impl-Merged-a-inside-returns known tree shows =
+    let node = look_up known.args.key.now tree in
+    let found = known.get.ensures.value tree shows in
+    elim known.match-get.branch [
+      | inl way ↦
+        subst (λ it. Shows it.layers (node_inside node)) (sym way.value-2-is)
+          (found_node node (subst (IsFound node) way.in-Some.is found)).1
+      | inr way ↦
+        let nothing : node ≡ none = found_nothing node (subst (IsFound node) way.in-None.is found) in
+        subst (λ it. Shows it.layers (node_inside node)) (sym way.value-2-is)
+          (subst (λ all. Shows all (node_inside node)) (sym way.new.ensures.value)
+            (subst (λ it. Shows [] (node_inside it)) (sym nothing) shows_none))
+    ]
+
+pub merged-add_names-loop-left-preserved {𝓁} : needs.merged-add_names-loop-left-preserved-goal {𝓁}
+merged-add_names-loop-left-preserved known keys are =
+    let (rest, left, same) = known.loop-left.invariant keys are in
+    let (it, after, _, after_is, split) = first_key rest (known.split_first.ensures.value rest left) known.in-Some.is in
+    let name = known.in-Some.field-0.0.now in
+    let before = each_shown known.loop-left.names in
+    let has : has_name before name ≡ known.has_name.result =
+      ap (λ all. has_name (each_shown all) name) (sym known.deref.ensures.value) ∙ sym known.has_name.ensures.value in
+    let now : each_shown known.if-not-has_name.names ≡ with_name name before =
+      elim known.if-not-has_name.branch [
+        | inl way ↦
+          ap each_shown (way.names-is ∙ way.push.ensures.value)
+            ∙ each_shown-append known.loop-left.names [ known.in-Some.field-0.0 ]
+            ∙ rw (has ∙ way.if-not-has_name.is) refl
+        | inr way ↦ ap each_shown way.names-is ∙ rw (has ∙ way.if-not-has_name.is) refl
+      ] in
+    ( after,
+      after_is,
+      ap (with_names after) now
+        ∙ sym (names_first name it after before)
+        ∙ ap (λ all. with_names all before) (sym split)
+        ∙ same )
+
+-- ---- Numbers and items
+
+pub numbers-numbered-loop-left-preserved {𝓁} : needs.numbers-numbered-loop-left-preserved-goal {𝓁}
+numbers-numbered-loop-left-preserved known keys are =
+    let (rest, before, left, so_far, same) = known.loop-left.invariant keys are in
+    let first = known.split_first.ensures.value rest left in
+    let name = known.in-Some.field-0.0.now in
+    elim known.after-match-item.branch [
+      | inl way ↦
+        let (inside, after, split, there, after_is) = first_is_block rest first known.in-Some.is way.in-Block.is in
+        elim way.after-match-whole_number.branch [
+          | inl some_way ↦
+            let n = some_way.in-Some-whole_number.field-0 in
+            let number : whole_number name ≡ some n = sym way.whole_number.ensures.value ∙ some_way.in-Some-whole_number.is in
+            ( after,
+              before ++ [ (n, inside) ],
+              after_is,
+              subst (AreNumbered (before ++ [ (n, inside) ]))
+                (sym (way.blocks-is ∙ some_way.blocks-is ∙ some_way.push.ensures.value))
+                (all_more before known.loop-left.blocks so_far (refl, there)),
+              done_more before [ (n, inside) ] (numbered after)
+                (ap numbered split ∙ ap (λ number. with_number number inside (numbered after)) number) same )
+          | inr none_way ↦
+            let number : whole_number name ≡ none = sym way.whole_number.ensures.value ∙ none_way.in-None-whole_number.is in
+            ( after,
+              before,
+              after_is,
+              subst (AreNumbered before) (sym (way.blocks-is ∙ none_way.blocks-is)) so_far,
+              done_none before (ap numbered split ∙ ap (λ number. with_number number inside (numbered after)) number) same )
+        ]
+      | inr way ↦
+        let (after, split, after_is) = first_is_text rest first known.in-Some.is way.in-Text.is in
+        (after, before, after_is, subst (AreNumbered before) (sym way.blocks-is) so_far, done_none before (ap numbered split) same)
+    ]
+
+pub schema-impl-Schema-a-read-returns {𝓁} : needs.schema-impl-Schema-a-read-returns-goal {𝓁}
+schema-impl-Schema-a-read-returns known keys are =
+    let (root, is_root, root_is) =
+      block_there (lookup (bytes "items_game") keys)
+        (known.get-root.ensures.value keys (known.root.ensures.value ∙ are)) known.in-Some.is known.in-Block.is in
+    let prefabs_are = known.block-prefabs.ensures.value root root_is in
+    let result : Result Schema Error =
+      Ok (record {
+        root = known.in-Block.field-0;
+        prefabs = known.block-prefabs.result;
+        depth = known.match-prefabs.depth;
+        items = known.match-block.items;
+      }) in
+    subst (λ it. IsReadAs it result) (sym is_root)
+      ( root_is,
+        prefabs_are,
+        elim known.match-prefabs.branch [
+          | inl way ↦
+            let (prefabs, is, there) = keys_there (prefabs_in root) prefabs_are way.in-Some-prefabs.is in
+            way.depth-is ∙ way.len-depth.ensures.value
+              ∙ sym (each_shown-length way.key_names.result)
+              ∙ ap length (way.key_names.ensures.value prefabs there)
+              ∙ ap enough (sym is)
+          | inr way ↦ way.depth-is ∙ ap enough (sym (no_keys (prefabs_in root) prefabs_are way.in-None-prefabs.is))
+        ],
+        elim known.match-block.branch [
+          | inl way ↦
+            let (items, is, there) =
+              keys_there (block_behind (bytes "items") root) (known.block.ensures.value root root_is) way.in-Some-block.is in
+            subst (λ all. AreNumbered (numbered_blocks all) known.match-block.items) (sym is)
+              (subst (AreNumbered (numbered items)) (sym way.items-is) (way.numbered-items.ensures.value items there))
+          | inr way ↦
+            let is = no_keys (block_behind (bytes "items") root) (known.block.ensures.value root root_is) way.in-None-block.is in
+            subst (λ all. AreNumbered (numbered_blocks all) known.match-block.items) (sym is)
+              (subst (AreNumbered []) (sym (way.items-is ∙ way.new-items.ensures.value)) tt)
+        ] )
+
+pub schema-impl-Schema-a-defindexes-returns {𝓁} : needs.schema-impl-Schema-a-defindexes-returns-goal {𝓁}
+schema-impl-Schema-a-defindexes-returns known root is =
+    let end : known.loop-defindex.defindex-iterator ≡ [] = grind (auto) in
+    sym (append-nil known.loop-defindex.numbers)
+      ∙ ap (λ rest. known.loop-defindex.numbers ++ firsts rest) (sym end)
+      ∙ known.loop-defindex.invariant
+      ∙ firsts_are (items root) known.args.self.now.items is.3
+
+pub schema-impl-Schema-a-item-returns-in_err-keys {𝓁} : needs.schema-impl-Schema-a-item-returns-in_err-keys-goal {𝓁}
+schema-impl-Schema-a-item-returns-in_err-keys known root is =
+    let (rest, are, same) = known.loop-number.invariant root is in
+    let step : known.loop-number.number-iterator ≡ known.in-Some.field-0.now ∷ known.borrow-next.new = grind (auto) in
+    let ((n, own), left, (same_n, there), _, split) = all_next rest known.loop-number.number-iterator are step in
+    let found : with_defindex known.args.defindex (items root) ≡ some own =
+      sym same ∙ ap (with_defindex known.args.defindex) split
+        ∙ found_defindex n known.args.defindex own left (sym same_n ∙ known.if-number-defindex.is) in
+    let (failed, error) = worked_err (worked_out root own) (known.over_prefabs-keys.ensures.value root own is there) known.in_err-keys.is in
+    let result : Result (Option Item) Error = Err known.in_err-keys.field-0 in
+    subst (λ it. IsItem known.args.defindex (then it (λ own. some (worked_out root own))) result) (sym found)
+      (subst (λ it. IsItem known.args.defindex (some it) result) (sym failed) error)
+
+pub schema-impl-Schema-a-item-returns-then-number-defindex {𝓁} : needs.schema-impl-Schema-a-item-returns-then-number-defindex-goal {𝓁}
+schema-impl-Schema-a-item-returns-then-number-defindex known root is =
+    let (rest, are, same) = known.loop-number.invariant root is in
+    let step : known.loop-number.number-iterator ≡ known.in-Some.field-0.now ∷ known.borrow-next.new = grind (auto) in
+    let ((n, own), left, (same_n, there), _, split) = all_next rest known.loop-number.number-iterator are step in
+    let found : with_defindex known.args.defindex (items root) ≡ some own =
+      sym same ∙ ap (with_defindex known.args.defindex) split
+        ∙ found_defindex n known.args.defindex own left (sym same_n ∙ known.if-number-defindex.is) in
+    let (tree, worked, shows) =
+      worked_ok (worked_out root own) (known.over_prefabs-keys.ensures.value root own is there) known.in_ok-keys.is in
+    let result : Result (Option Item) Error = Ok (some (record { defindex = known.args.defindex; keys = known.in_ok-keys.field-0; })) in
+    subst (λ it. IsItem known.args.defindex (then it (λ own. some (worked_out root own))) result) (sym found)
+      (subst (λ it. IsItem known.args.defindex (some it) result) (sym worked) (refl, shows))
+
+pub schema-impl-Schema-a-item-loop-number-preserved {𝓁} : needs.schema-impl-Schema-a-item-loop-number-preserved-goal {𝓁}
+schema-impl-Schema-a-item-loop-number-preserved known root is =
+    let (rest, are, same) = known.loop-number.invariant root is in
+    let step : known.loop-number.number-iterator ≡ known.in-Some.field-0.now ∷ known.borrow-next.new = grind (auto) in
+    let ((n, own), left, (same_n, _), more, split) = all_next rest known.loop-number.number-iterator are step in
+    ( left,
+      more,
+      sym (other_defindex n known.args.defindex own left (λ it. known.if-number-defindex.is (same_n ∙ it)))
+        ∙ ap (with_defindex known.args.defindex) (sym split)
+        ∙ same )
+
+pub schema-impl-Schema-a-item-returns {𝓁} : needs.schema-impl-Schema-a-item-returns-goal {𝓁}
+schema-impl-Schema-a-item-returns known root is =
+    let (rest, are, same) = known.loop-number.invariant root is in
+    let end : known.loop-number.number-iterator ≡ [] = grind (auto) in
+    let nothing : with_defindex known.args.defindex (items root) ≡ none =
+      sym same ∙ ap (with_defindex known.args.defindex) (all_none rest known.loop-number.number-iterator are end) in
+    let result : Result (Option Item) Error = Ok none in
+    subst (λ it. IsItem known.args.defindex (then it (λ own. some (worked_out root own))) result) (sym nothing) tt
+
+pub schema-impl-Schema-a-over_prefabs-returns {𝓁} : needs.schema-impl-Schema-a-over_prefabs-returns-goal {𝓁}
+schema-impl-Schema-a-over_prefabs-returns known root keys is there =
+    let prefabs = prefabs_in root in
+    let (layers, added, stacked, after, are) =
+      stacked_ok (stack known.args.self.now.depth prefabs keys) known.new-layers.result known.borrow-add_layers.new
+        (known.add_layers.ensures.value prefabs keys is.1 there) known.in_ok-add_layers.is in
+    let worked : worked_out root keys ≡ some (merged layers) =
+      ap (λ depth. then (stack depth prefabs keys) (λ layers. some (merged layers))) (sym is.2)
+        ∙ ap (λ all. then all (λ layers. some (merged layers))) stacked in
+    let turned : known.borrow-deref_mut.new ≡ reverse added =
+      sym known.deref_mut.ensures.after ∙ known.reverse.ensures.value
+        ∙ ap reverse (known.deref_mut.ensures.before ∙ after ∙ ap (λ all. all ++ added) known.new-layers.ensures.value) in
+    let result : Result Merged Error = Ok (record { layers = known.borrow-deref_mut.new; }) in
+    subst (λ it. IsWorkedOut it result) (sym worked)
+      (subst (λ all. Shows all (merged layers)) (sym turned)
+        (reverse layers, layers-reverse added layers are, piled-reverse layers))
+
+pub schema-add_layers-loop-prefab-init {𝓁} : needs.schema-add_layers-loop-prefab-init-goal {𝓁}
+schema-add_layers-loop-prefab-init known prefabs keys are there =
+    let same : known.into_iter.result ≡ known.named_prefabs.result = grind (auto) in
+    ( named prefabs keys,
+      [ keys ],
+      [ known.args.own ],
+      subst (λ all. AreLayers all (named prefabs keys)) (sym same) (known.named_prefabs.ensures.value prefabs keys are there),
+      known.push.ensures.value,
+      (there, tt),
+      stack_is known.args.depth prefabs keys )
+
+pub schema-add_layers-loop-prefab-preserved {𝓁} : needs.schema-add_layers-loop-prefab-preserved-goal {𝓁}
+schema-add_layers-loop-prefab-preserved known prefabs keys are there =
+    let (rest, found, added, are_rest, so_far, are_added, same) = known.loop-prefab.invariant prefabs keys are there in
+    let step : known.loop-prefab.prefab-iterator ≡ known.in-Some.field-0 ∷ known.borrow-next.new = grind (auto) in
+    let (layer, left, here, are_left, split) = next_layer known.loop-prefab.prefab-iterator rest are_rest step in
+    let f = below_it known.args.depth prefabs in
+    let gives : f layer ≡ stack (known.args.depth - 1) prefabs layer = below_is known.args.depth prefabs layer known.if-depth-eq0.is in
+    let (more, new_added, stacked, after, are_more) =
+      stacked_ok (stack (known.args.depth - 1) prefabs layer) known.loop-prefab.layers known.borrow-add_layers.new
+        (known.add_layers.ensures.value prefabs layer are here) known.in_ok-add_layers.is in
+    ( left,
+      found ++ more,
+      added ++ new_added,
+      are_left,
+      after ∙ ap (λ all. all ++ new_added) so_far ∙ append_assoc known.args.layers.old added new_added,
+      layers-append added new_added found more are_added are_more,
+      each_step f found more layer left (gives ∙ stacked)
+        ∙ ap (λ all. then (each f all) (λ others. some (found ++ others))) (sym split)
+        ∙ same )
+
+pub schema-named_prefabs-loop-name-preserved {𝓁} : needs.schema-named_prefabs-loop-name-preserved-goal {𝓁}
+schema-named_prefabs-loop-name-preserved known prefabs keys are there =
+    let (before, so_far, same) = known.loop-name.invariant prefabs keys are there in
+    let name = known.in-Some-next.field-0 in
+    let step : known.loop-name.name-iterator ≡ name ∷ known.borrow-next.new = grind (auto) in
+    let found = subst (λ name. IsThere (lookup name prefabs) known.get-in-Text.result) known.deref.ensures.value
+      (known.get-in-Text.ensures.value prefabs are) in
+    let split = ap (all_found prefabs) step in
+    let with = λ (prefab : Option Keys). if_found prefab (all_found prefabs known.borrow-next.new) in
+    elim known.after-match-get-in-Text.branch [
+      | inl way ↦
+        let (prefab, is, here) = block_there (lookup name prefabs) found way.in-Some-get-2.is way.in-Block-get.is in
+        ( before ++ [ prefab ],
+          subst (λ all. AreLayers all (before ++ [ prefab ])) (sym (way.found-is ∙ way.push.ensures.value))
+            (layers-append known.loop-name.found [ way.in-Block-get.field-0 ] before [ prefab ] so_far (here, tt)),
+          done_more before [ prefab ] (all_found prefabs known.borrow-next.new) (split ∙ ap with is) same )
+      | inr way ↦
+        let nothing : block_behind name prefabs ≡ none =
+          elim way.not-in-Some-in-Text.branch [
+            | inl no_way ↦ ap block_of (none_there (lookup name prefabs) found no_way.in-None-get-2.is)
+            | inr text_way ↦ (text_there (lookup name prefabs) found text_way.in-Some-get-2.is text_way.in-Text-get.is).1
+          ] in
+        ( before,
+          subst (λ all. AreLayers all before) (sym way.found-is) so_far,
+          done_none before (split ∙ ap with nothing) same )
+    ]
+
+pub schema-key_names-loop-left-preserved {𝓁} : needs.schema-key_names-loop-left-preserved-goal {𝓁}
+schema-key_names-loop-left-preserved known keys are =
+    let (rest, left, same) = known.loop-left.invariant keys are in
+    let (it, after, _, after_is, split) = first_key rest (known.split_first.ensures.value rest left) known.in-Some.is in
+    let name = known.in-Some.field-0.0 in
+    ( after,
+      after_is,
+      ap (λ all. all ++ key_names after) (ap each_shown known.push.ensures.value ∙ each_shown-append known.loop-left.names [ name ])
+        ∙ done_more (each_shown known.loop-left.names) [ name.now ] (key_names after)
+            (ap key_names split ∙ key_names_first name.now it after) same )
+
+-- ---- Sections
+
+pub sections-impl-Schema-a-attributes-loop-defindex-preserved {𝓁} : needs.sections-impl-Schema-a-attributes-loop-defindex-preserved-goal {𝓁}
+sections-impl-Schema-a-attributes-loop-defindex-preserved known root is =
+    let (rest, before, are, so_far, same) = known.loop-defindex.invariant root is in
+    let step : known.loop-defindex.defindex-iterator ≡ known.in-Some.field-0 ∷ known.borrow-next.new = grind (auto) in
+    let ((n, keys), left, (same_n, there), more, split) = all_next rest known.loop-defindex.defindex-iterator are step in
+    ( left,
+      before ++ [ (n, keys) ],
+      more,
+      subst (AreAttributes (before ++ [ (n, keys) ])) (sym known.push.ensures.value)
+        (all_more before known.loop-defindex.attributes so_far
+          ( same_n,
+            known.text.ensures.value keys there,
+            known.text-2.ensures.value keys there,
+            known.text-3.ensures.value keys there,
+            known.text-4.ensures.value keys there,
+            known.text-5.ensures.value keys there,
+            known.has_on.ensures.value keys there,
+            known.has_on-2.ensures.value keys there,
+            known.has_on-3.ensures.value keys there )),
+      done_more before [ (n, keys) ] left split same )
+
+pub sections-impl-Schema-a-attributes-returns {𝓁} : needs.sections-impl-Schema-a-attributes-returns-goal {𝓁}
+sections-impl-Schema-a-attributes-returns known root is =
+    let (rest, before, are, so_far, same) = known.loop-defindex.invariant root is in
+    let end : known.loop-defindex.defindex-iterator ≡ [] = grind (auto) in
+    subst (λ all. AreAttributes all known.loop-defindex.attributes)
+      (all_done before (all_none rest known.loop-defindex.defindex-iterator are end) same) so_far
+
+pub sections-impl-Schema-a-score_types-loop-id-preserved {𝓁} : needs.sections-impl-Schema-a-score_types-loop-id-preserved-goal {𝓁}
+sections-impl-Schema-a-score_types-loop-id-preserved known root is =
+    let (rest, before, are, so_far, same) = known.loop-id.invariant root is in
+    let step : known.loop-id.id-iterator ≡ known.in-Some.field-0 ∷ known.borrow-next.new = grind (auto) in
+    let ((n, keys), left, (same_n, there), more, split) = all_next rest known.loop-id.id-iterator are step in
+    ( left,
+      before ++ [ (n, keys) ],
+      more,
+      subst (AreScoreTypes (before ++ [ (n, keys) ])) (sym known.push.ensures.value)
+        (all_more before known.loop-id.kinds so_far
+          (same_n, known.text.ensures.value keys there, known.text-2.ensures.value keys there)),
+      done_more before [ (n, keys) ] left split same )
+
+pub sections-impl-Schema-a-score_types-returns {𝓁} : needs.sections-impl-Schema-a-score_types-returns-goal {𝓁}
+sections-impl-Schema-a-score_types-returns known root is =
+    let (rest, before, are, so_far, same) = known.loop-id.invariant root is in
+    let end : known.loop-id.id-iterator ≡ [] = grind (auto) in
+    subst (λ all. AreScoreTypes all known.loop-id.kinds)
+      (all_done before (all_none rest known.loop-id.id-iterator are end) same) so_far
+
+pub sections-impl-Schema-a-levels-loop-left-preserved {𝓁} : needs.sections-impl-Schema-a-levels-loop-left-preserved-goal {𝓁}
+sections-impl-Schema-a-levels-loop-left-preserved known root is =
+    let (rest, before, left, so_far, same) = known.loop-left.invariant root is in
+    let first = known.split_first.ensures.value rest left in
+    let name = known.in-Some-split_first.field-0.0.now in
+    elim known.after-match-item.branch [
+      | inl way ↦
+        let (inside, after, split, there, after_is) = first_is_block rest first known.in-Some-split_first.is way.in-Block.is in
+        let one : List ℕ × List Level = (name, levels_in (numbered inside)) in
+        ( after,
+          before ++ [ one ],
+          after_is,
+          subst (AreLevels (before ++ [ one ])) (sym (way.lists-is ∙ way.push.ensures.value))
+            (all_more before known.loop-left.lists so_far (refl, way.levels_in.ensures.value inside there)),
+          done_more before [ one ] (level_lists after) (ap level_lists split) same )
+      | inr way ↦
+        let (after, split, after_is) = first_is_text rest first known.in-Some-split_first.is way.in-Text.is in
+        (after, before, after_is, subst (AreLevels before) (sym way.lists-is) so_far, done_none before (ap level_lists split) same)
+    ]
+
+pub sections-impl-Schema-a-values-loop-left-preserved {𝓁} : needs.sections-impl-Schema-a-values-loop-left-preserved-goal {𝓁}
+sections-impl-Schema-a-values-loop-left-preserved known root is =
+    let (rest, left, same) = known.loop-left.invariant root is in
+    let first = known.split_first.ensures.value rest left in
+    let name = known.in-Some-split_first.field-0.0.now in
+    let before = known.loop-left.rows in
+    elim known.after-match-item.branch [
+      | inl way ↦
+        let (inside, after, split, there, after_is) = first_is_block rest first known.in-Some-split_first.is way.in-Block.is in
+        let number = way.number_in.ensures.value inside there in
+        elim way.after-match-number_in.branch [
+          | inl some_way ↦
+            ( after,
+              after_is,
+              row_done before (way.rows-is ∙ some_way.rows-is ∙ some_way.push.ensures.value) (ap block_values split)
+                (sym number ∙ some_way.in-Some-number_in.is) same )
+          | inr none_way ↦
+            ( after,
+              after_is,
+              no_row_done before (way.rows-is ∙ none_way.rows-is) (ap block_values split)
+                (sym number ∙ none_way.in-None-number_in.is) same )
+        ]
+      | inr way ↦
+        let (after, split, after_is) = first_is_text rest first known.in-Some-split_first.is way.in-Text.is in
+        (after, after_is, ap (λ all. rows all ++ block_values after) way.rows-is ∙ done_none (rows before) (ap block_values split) same)
+    ]
+
+pub sections-impl-Schema-a-string_lookup-loop-left-preserved {𝓁} : needs.sections-impl-Schema-a-string_lookup-loop-left-preserved-goal {𝓁}
+sections-impl-Schema-a-string_lookup-loop-left-preserved known root is =
+    let (rest, left, same) = known.loop-left.invariant root is in
+    let first = known.split_first.ensures.value rest left in
+    let before = known.loop-left.rows in
+    elim known.after-match-item.branch [
+      | inl way ↦
+        let (after, split, after_is) = first_is_text rest first known.in-Some-split_first.is way.in-Text.is in
+        elim way.after-match-whole_number.branch [
+          | inl some_way ↦
+            ( after,
+              after_is,
+              row_done before (way.rows-is ∙ some_way.rows-is ∙ some_way.push.ensures.value) (ap lookup_rows split)
+                (sym way.whole_number.ensures.value ∙ some_way.in-Some-whole_number.is) same )
+          | inr none_way ↦
+            ( after,
+              after_is,
+              no_row_done before (way.rows-is ∙ none_way.rows-is) (ap lookup_rows split)
+                (sym way.whole_number.ensures.value ∙ none_way.in-None-whole_number.is) same )
+        ]
+      | inr way ↦
+        let (inside, after, split, _, after_is) = first_is_block rest first known.in-Some-split_first.is way.in-Block.is in
+        (after, after_is, ap (λ all. rows all ++ lookup_rows after) way.rows-is ∙ done_none (rows before) (ap lookup_rows split) same)
+    ]
+
+pub sections-add_effects-loop-id-preserved {𝓁} : needs.sections-add_effects-loop-id-preserved-goal {𝓁}
+sections-add_effects-loop-id-preserved known keys before there are_before =
+    let (rest, so_far, are, are_so_far, same) = known.loop-id.invariant keys before there are_before in
+    let step : known.loop-id.id-iterator ≡ known.in-Some.field-0 ∷ known.borrow-next.new = grind (auto) in
+    let ((n, inside), left, (same_n, here), more, split) = all_next rest known.loop-id.id-iterator are step in
+    let kind = known.args.kind in
+    let one : AnEffect = record { id = n; kind = kind; system = first_text (bytes "system") inside; } in
+    ( left,
+      so_far ++ [ one ],
+      more,
+      subst (AreEffects (so_far ++ [ one ])) (sym known.push.ensures.value)
+        (all_more so_far known.loop-id.effects are_so_far (same_n, refl, known.text.ensures.value inside here)),
+      done_more so_far [ one ] (effects_in kind left) (ap (effects_in kind) split) same )
+
+pub sections-add_effects-returns {𝓁} : needs.sections-add_effects-returns-goal {𝓁}
+sections-add_effects-returns known keys before there are_before =
+    let (rest, so_far, are, are_so_far, same) = known.loop-id.invariant keys before there are_before in
+    let end : known.loop-id.id-iterator ≡ [] = grind (auto) in
+    let nothing = ap (effects_in known.args.kind) (all_none rest known.loop-id.id-iterator are end) in
+    subst (AreEffects (before ++ effects_in known.args.kind (numbered keys))) (sym known.end-effects)
+      (subst (λ all. AreEffects all known.loop-id.effects) (all_done so_far nothing same) are_so_far)
+
+pub sections-levels_in-loop-level-preserved {𝓁} : needs.sections-levels_in-loop-level-preserved-goal {𝓁}
+sections-levels_in-loop-level-preserved known keys there =
+    let (rest, are, same) = known.loop-level.invariant keys there in
+    let step : known.loop-level.level-iterator ≡ known.in-Some.field-0 ∷ known.borrow-next.new = grind (auto) in
+    let ((n, inside), left, (same_n, here), more, split) = all_next rest known.loop-level.level-iterator are step in
+    let one : Level = record { level = known.in-Some.field-0.0; score = known.number_in.result; } in
+    let same_one : one ≡ record { level = n; score = first_number (bytes "score") inside; } =
+      ap (λ level. record { level = level; score = known.number_in.result; }) same_n
+        ∙ ap (λ score. record { level = n; score = score; }) (known.number_in.ensures.value inside here) in
+    ( left,
+      more,
+      ap (λ all. all ++ levels_in left) known.push.ensures.value
+        ∙ done_more known.loop-level.levels [ one ] (levels_in left)
+            (ap levels_in split ∙ ap (λ it. it ∷ levels_in left) (sym same_one)) same )
+
+pub sections-levels_in-returns {𝓁} : needs.sections-levels_in-returns-goal {𝓁}
+sections-levels_in-returns known keys there =
+    let (rest, are, same) = known.loop-level.invariant keys there in
+    let end : known.loop-level.level-iterator ≡ [] = grind (auto) in
+    all_done known.loop-level.levels (ap levels_in (all_none rest known.loop-level.level-iterator are end)) same
+
+-- ---- Tables
+
+pub tables-same_bytes-returns-then-len-len {𝓁} : needs.tables-same_bytes-returns-then-len-len-goal {𝓁}
+tables-same_bytes-returns-then-len-len known =
+    different_length known.args.a.now known.args.b.now
+      λ same. known.if-len-len.is (known.len.ensures.value ∙ same ∙ sym known.len-2.ensures.value)
+
+pub tables-same_bytes-returns-then-a-b {𝓁} : needs.tables-same_bytes-returns-then-a-b-goal {𝓁}
+tables-same_bytes-returns-then-a-b known =
+    let step = next_same known.args.a.now known.args.b.now known.loop-i.i known.element-a.is known.element-b.is in
+    grind only (step, known.loop-i.invariant, known.if-a-b.is)
+
+pub tables-same_bytes-loop-i-preserved {𝓁} : needs.tables-same_bytes-loop-i-preserved-goal {𝓁}
+tables-same_bytes-loop-i-preserved known =
+    let step = next_same known.args.a.now known.args.b.now known.loop-i.i known.element-a.is known.element-b.is in
+    grind (auto, step)
+
+pub tables-differences-loop-row-preserved {𝓁} : needs.tables-differences-loop-row-preserved-goal {𝓁}
+tables-differences-loop-row-preserved known =
+    let it = known.in-Some.field-0.now in
+    let second = rows known.args.second.now in
+    let step : known.loop-row.row-iterator ≡ it ∷ known.borrow-next.new = grind (auto) in
+    let left = marked true (missing (rows known.borrow-next.new) second) in
+    let split = ap (λ all. marked true (missing (rows all) second)) step in
+    let with = λ (has : Bool). marked true (cond has (missing (rows known.borrow-next.new) second) (row it ∷ missing (rows known.borrow-next.new) second)) in
+    elim known.if-not-has_row.branch [
+      | inl way ↦
+        ap (λ all. told all ++ left) (way.differences-is ∙ way.push.ensures.value)
+          ∙ ap (λ all. all ++ left) (told-append known.loop-row.differences [ OnlyFirst it ])
+          ∙ done_more (told known.loop-row.differences) [ (true, row it) ] left
+              (split ∙ ap with (sym known.has_row.ensures.value ∙ way.if-not-has_row.is)) known.loop-row.invariant
+      | inr way ↦
+        ap (λ all. told all ++ left) way.differences-is
+          ∙ done_none (told known.loop-row.differences)
+              (split ∙ ap with (sym known.has_row.ensures.value ∙ way.if-not-has_row.is)) known.loop-row.invariant
+    ]
+
+pub tables-differences-loop-row-2-preserved {𝓁} : needs.tables-differences-loop-row-2-preserved-goal {𝓁}
+tables-differences-loop-row-2-preserved known =
+    let it = known.in-Some-next.field-0.now in
+    let first = rows known.args.first.now in
+    let step : known.loop-row-2.row-iterator ≡ it ∷ known.borrow-next-2.new = grind (auto) in
+    let left = marked false (missing (rows known.borrow-next-2.new) first) in
+    let split = ap (λ all. marked false (missing (rows all) first)) step in
+    let with = λ (has : Bool). marked false (cond has (missing (rows known.borrow-next-2.new) first) (row it ∷ missing (rows known.borrow-next-2.new) first)) in
+    elim known.if-not-has_row-2.branch [
+      | inl way ↦
+        ap (λ all. told all ++ left) (way.differences-is ∙ way.push-then-not-has_row.ensures.value)
+          ∙ ap (λ all. all ++ left) (told-append known.loop-row-2.differences [ OnlySecond it ])
+          ∙ done_more (told known.loop-row-2.differences) [ (false, row it) ] left
+              (split ∙ ap with (sym known.has_row-2.ensures.value ∙ way.if-not-has_row-2.is)) known.loop-row-2.invariant
+      | inr way ↦
+        ap (λ all. told all ++ left) way.differences-is
+          ∙ done_none (told known.loop-row-2.differences)
+              (split ∙ ap with (sym known.has_row-2.ensures.value ∙ way.if-not-has_row-2.is)) known.loop-row-2.invariant
+    ]
+
+pub tables-differences-returns-clause-same {𝓁} : needs.tables-differences-returns-clause-same-goal {𝓁}
+tables-differences-returns-clause-same known =
+    let end : known.loop-row-2.row-iterator ≡ [] = grind (auto) in
+    let first = rows known.args.first.now in
+    let second = rows known.args.second.now in
+    let all : told known.loop-row-2.differences ≡ different first second =
+      all_done (told known.loop-row-2.differences) (ap (λ left. marked false (missing (rows left) first)) end) known.loop-row-2.invariant in
+    ( λ none_told. (none_different first second).0 (sym all ∙ ap told none_told),
+      λ same. nothing_told known.loop-row-2.differences (all ∙ (none_different first second).1 same) )
+
+-- ---- Texts
+
+pub texts-impl-Texts-a-war_paints-loop-left-preserved {𝓁} : needs.texts-impl-Texts-a-war_paints-loop-left-preserved-goal {𝓁}
+texts-impl-Texts-a-war_paints-loop-left-preserved known tokens are =
+    let (rest, left, same) = known.loop-left.invariant tokens are in
+    let first = known.split_first.ensures.value rest left in
+    let before = known.loop-left.rows in
+    elim known.after-match-item.branch [
+      | inl way ↦
+        let (after, split, after_is) = first_is_text rest first known.in-Some.is way.in-Text.is in
+        elim way.after-match-war_paint_number.branch [
+          | inl some_way ↦
+            ( after,
+              after_is,
+              row_done before (way.rows-is ∙ some_way.rows-is ∙ some_way.push.ensures.value) (ap war_paints split)
+                (sym way.war_paint_number.ensures.value ∙ some_way.in-Some-war_paint_number.is) same )
+          | inr none_way ↦
+            ( after,
+              after_is,
+              no_row_done before (way.rows-is ∙ none_way.rows-is) (ap war_paints split)
+                (sym way.war_paint_number.ensures.value ∙ none_way.in-None-war_paint_number.is) same )
+        ]
+      | inr way ↦
+        let (inside, after, split, _, after_is) = first_is_block rest first known.in-Some.is way.in-Block.is in
+        (after, after_is, ap (λ all. rows all ++ war_paints after) way.rows-is ∙ done_none (rows before) (ap war_paints split) same)
+    ]
+
+-- ---- UTF-16
+
+pub texts-units-loop-byte-preserved {𝓁} : needs.texts-units-loop-byte-preserved-goal {𝓁}
+texts-units-loop-byte-preserved known =
+    let (same, below) = known.loop-byte.invariant in
+    let it = known.in-Some.field-0.now in
+    let step : known.loop-byte.byte-iterator ≡ it ∷ known.borrow-next.new = grind (auto) in
+    let all = λ (before low bytes : _). then (units_after low bytes) (λ more. some (before ++ more)) in
+    elim known.match-low.branch [
+      | inl way ↦
+        ( ap (λ before. all before known.match-low.low known.borrow-next.new) way.units-is
+            ∙ ap (λ low. all known.loop-byte.units low known.borrow-next.new) way.low-is
+            ∙ sym (ap (λ low. all known.loop-byte.units low (it ∷ known.borrow-next.new)) way.in-None.is)
+            ∙ sym (ap (λ bytes. all known.loop-byte.units known.loop-byte.low bytes) step)
+            ∙ same,
+          subst AreBelow (sym way.units-is) below )
+      | inr way ↦
+        let unit = way.in-Some-low.field-0 + 256 * it in
+        let units_is = way.units-is ∙ way.push.ensures.value in
+        ( ap (λ before. all before known.match-low.low known.borrow-next.new) units_is
+            ∙ ap (λ low. all (known.loop-byte.units ++ [ unit ]) low known.borrow-next.new) way.low-is
+            ∙ sym (unit_made known.loop-byte.units unit (units_after none known.borrow-next.new))
+            ∙ sym (ap (λ low. all known.loop-byte.units low (it ∷ known.borrow-next.new)) way.in-Some-low.is)
+            ∙ sym (ap (λ bytes. all known.loop-byte.units known.loop-byte.low bytes) step)
+            ∙ same,
+          subst AreBelow (sym units_is) (below_more known.loop-byte.units below (omega)) )
+    ]

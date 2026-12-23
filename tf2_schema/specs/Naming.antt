@@ -1,0 +1,107 @@
+-- What the game's files of texts say.
+
+from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌
+from Rattle.core.specs.Numbers.Decimal use of_natural
+from Rattle.core.specs.Text.Utf8 use encode_all
+from Rattle.keyvalues.specs.Document use Keys, block, end, flat, text
+from Rattle.tf2_schema.specs.Numbers use then, whole_number
+from Rattle.tf2_schema.specs.Prefabs use block_behind, first_text
+from Rattle.tf2_schema.specs.Sections use ARow, if_number, same_bytes
+from Rattle.tf2_schema.types use texts-Texts as Texts
+from RattleGenerated.Prelude use ⊤
+from native.Bool use eqb, leb, ltb
+from native.List use drop, length, take
+from std.Bool use Bool, cond, ◌&&◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use Option, none, some
+from std.Path use ◌≡◌
+from package.text.TextBytes use bytes
+
+abbrev pub tokens : Keys → Option Keys
+tokens keys = then (block_behind (bytes "lang") keys) (block_behind (bytes "Tokens"))
+
+-- 35 is `#`.
+abbrev pub meaning : List ℕ → (tokens : Keys) → Option (List ℕ)
+meaning [] _ = some []
+meaning (c ∷ name) tokens = cond (eqb c 35) (first_text name tokens) (some (c ∷ name))
+
+abbrev pub effect_name : ℕ → (tokens : Keys) → Option (List ℕ)
+effect_name id tokens = first_text (bytes "Attrib_Particle" ++ of_natural id) tokens
+
+abbrev pub without_start : (start : List ℕ) → List ℕ → Option (List ℕ)
+without_start start string =
+    cond (ltb (length string) (length start)) none
+      (cond (same_bytes (take (length start) string) start) (some (drop (length start) string)) none)
+
+abbrev pub without_end : (end : List ℕ) → List ℕ → Option (List ℕ)
+without_end last string =
+    cond (ltb (length string) (length last)) none
+      (cond (same_bytes (drop (length string - length last) string) last) (some (take (length string - length last) string)) none)
+
+abbrev pub war_paint_number : (key : List ℕ) → Option ℕ
+war_paint_number key =
+    then (without_start (bytes "9_") key) (λ rest. then (without_end (bytes "_field { field_number: 2 }") rest) whole_number)
+
+abbrev pub war_paints : (tokens : Keys) → List ARow
+war_paints end = []
+war_paints (text key name rest) = if_number (war_paint_number key) name (war_paints rest)
+war_paints (block _ _ rest) = war_paints rest
+
+abbrev pub AreTexts : Option Keys → Option Texts → Type 0
+AreTexts none none = ⊤
+AreTexts (some keys) (some texts) = texts.tokens.entries.now ≡ flat keys
+AreTexts none (some _) = ⊥
+AreTexts (some _) none = ⊥
+
+-- ---- UTF-16 with the low byte first. A character is its number, and core's `encode` says how UTF-8 writes one.
+
+abbrev pub units_after : (low : Option ℕ) → List ℕ → Option (List ℕ)
+units_after none [] = some []
+units_after (some _) [] = none
+units_after none (byte ∷ rest) = units_after (some byte) rest
+units_after (some low) (byte ∷ rest) = then (units_after none rest) (λ more. some ((low + 256 * byte) ∷ more))
+
+-- Two bytes make a number below 2^16.
+abbrev pub AreBelow : List ℕ → Type 0
+AreBelow [] = ⊤
+AreBelow (unit ∷ rest) = (unit < 65536) × AreBelow rest
+
+abbrev pub units : List ℕ → Option (List ℕ)
+units bytes = units_after none bytes
+
+-- The halves of a pair: 0xD800 to 0xDBFF, and 0xDC00 to 0xDFFF.
+abbrev pub is_high : ℕ → Bool
+is_high unit = leb 55296 unit && ltb unit 56320
+
+abbrev pub is_low : ℕ → Bool
+is_low unit = leb 56320 unit && ltb unit 57344
+
+-- 0x10000, and ten bits from each half
+abbrev pub pair : (high low : ℕ) → ℕ
+pair high low = 65536 + (high - 55296) * 1024 + (low - 56320)
+
+-- U+FFFD, for half of a pair
+abbrev pub unknown : ℕ
+unknown = 65533
+
+-- A unit that ends no pair, and what comes after it.
+abbrev pub starting : (unit : ℕ) → (after_high after_none : List ℕ) → List ℕ
+starting unit after_high after_none =
+    cond (is_high unit) after_high (cond (is_low unit) (unknown ∷ after_none) (unit ∷ after_none))
+
+-- What the units say, where the first half of a pair may have come just before.
+abbrev pub characters : (high : Option ℕ) → List ℕ → List ℕ
+characters none [] = []
+characters (some _) [] = [ unknown ]
+characters none (unit ∷ rest) = starting unit (characters (some unit) rest) (characters none rest)
+characters (some high) (unit ∷ rest) =
+    cond (is_low unit) (pair high unit ∷ characters none rest)
+      (unknown ∷ starting unit (characters (some unit) rest) (characters none rest))
+
+-- 0xFEFF at the start says which byte comes first, and is no character.
+abbrev pub without_mark : List ℕ → List ℕ
+without_mark [] = []
+without_mark (unit ∷ rest) = cond (eqb unit 65279) rest (unit ∷ rest)
+
+abbrev pub utf8 : List ℕ → Option (List ℕ)
+utf8 bytes = then (units bytes) (λ units. some (encode_all (characters none (without_mark units))))

@@ -1,0 +1,243 @@
+//! The items of the file, each over the prefabs that it names. `specs/Prefabs.antt` says how.
+
+#![dialect(Rust)]
+
+use crate::merged::Merged;
+use crate::numbers::{numbered, whole_number};
+use keyvalues::{Block, Document, Item as Behind};
+
+/// Why a file, or an item in it, can't be used.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Error {
+    /// The document has no block `items_game`.
+    NoItemsGame,
+    /// A prefab names itself, or names one that leads back to it. The game would never finish reading such a file.
+    CircularPrefabs,
+}
+
+/// An `items_game.txt`, which borrows from the document that was read.
+pub struct Schema<'a> {
+    /// The keys inside of `items_game`.
+    pub(crate) root: Block<'a>,
+    prefabs: Option<Block<'a>>,
+    /// How many prefabs there are. If one leads to more than that, one after another, they go in a circle.
+    depth: usize,
+    items: Vec<(u32, Block<'a>)>,
+}
+
+/// An item with its prefabs worked out.
+pub struct Item<'a> {
+    pub defindex: u32,
+    /// All of its keys.
+    pub keys: Merged<'a>,
+}
+
+impl<'a> Schema<'a> {
+    /// Finds the items and the prefabs. It works out no item yet.
+    #[total]
+    pub fn read(document: &'a Document) -> Result<Schema<'a>, Error>
+        ensures { (keys : specs.Keys) → document.now.entries ≡ specs.flat keys → specs.IsRead keys result }
+    {
+        let Some(Behind::Block(root)) = document.root().get(b"items_game") else {
+            return Err(Error::NoItemsGame);
+        };
+        let prefabs = block(root, b"prefabs");
+        let depth = match prefabs {
+            Some(prefabs) => key_names(prefabs).len(),
+            None => 0,
+        };
+        let items = match block(root, b"items") {
+            Some(items) => numbered(items),
+            None => Vec::new(),
+        };
+        Ok(Schema { root, prefabs, depth, items })
+    }
+
+    /// The numbers of the items, in the file's order. The block `default` has no number, so it isn't one.
+    #[total]
+    pub fn defindexes(&self) -> Vec<u32>
+        ensures { (root : specs.Keys) → specs.IsSchema root self.now → result ≡ specs.defindexes root }
+    {
+        let mut numbers = Vec::new();
+        for (defindex, _) in &self.items {
+            numbers.push(*defindex);
+        }
+        numbers
+    }
+
+    /// An item, or `None` if the file has none with this number.
+    #[total]
+    pub fn item(&self, defindex: u32) -> Result<Option<Item<'a>>, Error>
+        ensures { (root : specs.Keys) → specs.IsSchema root self.now → specs.IsItem defindex (specs.item root defindex) result }
+    {
+        for (number, own) in &self.items {
+            if *number == defindex {
+                let keys = self.over_prefabs(*own)?;
+                return Ok(Some(Item { defindex, keys }));
+            }
+        }
+        Ok(None)
+    }
+
+    /// A block over the prefabs that it names.
+    #[total]
+    fn over_prefabs(&self, own: Block<'a>) -> Result<Merged<'a>, Error>
+        ensures { (root keys : specs.Keys) → specs.IsSchema root self.now → own.entries.now ≡ specs.flat keys → specs.IsWorkedOut (specs.worked_out root keys) result }
+    {
+        let mut layers = Vec::new();
+        add_layers(self.prefabs, own, self.depth, &mut layers)?;
+        // They were found from the top down.
+        layers.reverse();
+        Ok(Merged { layers })
+    }
+}
+
+/// Adds a block and then the prefabs that it leads to, the top one first. An error if they lead more than `depth` steps down.
+///
+/// Flow: the block's own keys win over its prefabs, and an earlier name in `prefab` wins over a later one. So this adds the block, and
+/// then does the same with each prefab in turn.
+#[total]
+fn add_layers<'a>(prefabs: Option<Block<'a>>, own: Block<'a>, depth: usize, layers: &mut Vec<Block<'a>>) -> Result<(), Error>
+    ensures { (known : Option specs.Keys) (keys : specs.Keys) → specs.AreKeys known prefabs → own.entries.now ≡ specs.flat keys → specs.IsStacked (specs.stack depth known keys) layers.old layers.new result }
+{
+    layers.push(own);
+    for prefab in named_prefabs(prefabs, own) {
+        if depth == 0 {
+            return Err(Error::CircularPrefabs);
+        }
+        add_layers(prefabs, prefab, depth - 1, layers)?;
+    }
+    Ok(())
+}
+
+/// The prefabs that a block names, in that order. As in the game, a name that no prefab has is skipped.
+#[total]
+fn named_prefabs<'a>(prefabs: Option<Block<'a>>, own: Block<'a>) -> Vec<Block<'a>>
+    ensures { (known : Option specs.Keys) (keys : specs.Keys) → specs.AreKeys known prefabs → own.entries.now ≡ specs.flat keys → specs.AreLayers result (specs.named known keys) }
+{
+    let mut found = Vec::new();
+    if let Some(all) = prefabs {
+        if let Some(Behind::Text(names)) = own.get(b"prefab") {
+            for name in words(names) {
+                if let Some(Behind::Block(prefab)) = all.get(&name) {
+                    found.push(prefab);
+                }
+            }
+        }
+    }
+    found
+}
+
+/// What stands between the spaces of a text.
+#[total]
+fn words(text: &[u8]) -> Vec<Vec<u8>>
+    ensures { result ≡ specs.words text.now }
+{
+    let mut words = Vec::new();
+    let mut current = Vec::new();
+    for &byte in text {
+        if byte == b' ' {
+            if !current.is_empty() {
+                words.push(current);
+                current = Vec::new();
+            }
+        } else {
+            current.push(byte);
+        }
+    }
+    if !current.is_empty() {
+        words.push(current);
+    }
+    words
+}
+
+/// The block behind the first such key, if there is one and it is a block.
+#[total]
+pub(crate) fn block<'a>(keys: Block<'a>, name: &[u8]) -> Option<Block<'a>>
+    ensures { (inside : specs.Keys) → keys.entries.now ≡ specs.flat inside → specs.AreKeys (specs.block_behind name.now inside) result }
+{
+    match keys.get(name) {
+        Some(Behind::Block(inside)) => Some(inside),
+        _ => None,
+    }
+}
+
+/// The text behind the first such key, if there is one and it is a text.
+#[total]
+pub(crate) fn text<'a>(keys: Block<'a>, name: &[u8]) -> Option<&'a [u8]>
+    ensures { (inside : specs.Keys) → keys.entries.now ≡ specs.flat inside → specs.shown result ≡ specs.first_text name.now inside }
+{
+    match keys.get(name) {
+        Some(Behind::Text(text)) => Some(text),
+        _ => None,
+    }
+}
+
+/// The names of a block's own keys, and not of those inside of them.
+#[total]
+fn key_names<'a>(keys: Block<'a>) -> Vec<&'a [u8]>
+    ensures { (inside : specs.Keys) → keys.entries.now ≡ specs.flat inside → specs.each_shown result ≡ specs.key_names inside }
+{
+    let mut names = Vec::new();
+    let mut left = keys;
+    while let Some((name, _, rest)) = left.split_first() {
+        names.push(name);
+        left = rest;
+    }
+    names
+}
+
+impl<'a> Item<'a> {
+    /// The text behind a key, such as `item_slot`. A name that starts with `#` stands for a text in `tf_english.txt`.
+    #[total]
+    pub fn text(&self, key: &[u8]) -> Option<&'a [u8]>
+        ensures { (tree : specs.Tree) → specs.Shows self.now.keys.layers tree → specs.shown result ≡ specs.text_behind key.now tree }
+    {
+        self.keys.text(key)
+    }
+
+    /// Whether the item can do something, such as be painted: `paintable`.
+    #[total]
+    pub fn can(&self, capability: &[u8]) -> bool
+        ensures { (tree : specs.Tree) → specs.Shows self.now.keys.layers tree → result ≡ specs.can capability.now tree }
+    {
+        match self.keys.inside(b"capabilities").text(capability) {
+            Some(value) => is_on(value),
+            None => false,
+        }
+    }
+
+    /// What the file says an attribute of the item is, such as `set item tint RGB`. An item has some of them in `attributes`, with more about
+    /// each, and some in `static_attrs`. One that is in both is taken from `attributes`, which the game reads last.
+    #[total]
+    pub fn attribute(&self, name: &[u8]) -> Option<&'a [u8]>
+        ensures { (tree : specs.Tree) → specs.Shows self.now.keys.layers tree → specs.shown result ≡ specs.attribute name.now tree }
+    {
+        match self.keys.inside(b"attributes").inside(name).text(b"value") {
+            Some(value) => Some(value),
+            None => self.keys.inside(b"static_attrs").text(name),
+        }
+    }
+
+    /// The same as a whole number, if it is one.
+    #[total]
+    pub fn number(&self, name: &[u8]) -> Option<u32>
+        ensures { (tree : specs.Tree) → specs.Shows self.now.keys.layers tree → result ≡ specs.attribute_number name.now tree }
+    {
+        match self.attribute(name) {
+            Some(value) => whole_number(value),
+            None => None,
+        }
+    }
+}
+
+/// What the game takes for a yes: a number other than 0.
+#[total]
+pub(crate) fn is_on(value: &[u8]) -> bool
+    ensures { result ≡ specs.is_on value.now }
+{
+    match whole_number(value) {
+        Some(number) => number != 0,
+        None => false,
+    }
+}

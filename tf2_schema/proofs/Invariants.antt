@@ -1,0 +1,302 @@
+-- What each loop keeps true. Most go through a list of keys: some are done, and doing the rest gives what all of them give.
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ, ◌-◌, ◌≤◌
+from Rattle.keyvalues.specs.Document use Keys, flat
+from Rattle.keyvalues.specs.Finding use same_key
+from Rattle.keyvalues.types use block-Block as View
+from Rattle.tf2_schema.crate.given use
+    merged-add_names-given, merged-has_name-given, merged-impl-Merged-a-get-given, merged-impl-Merged-a-names-given,
+    merged-same_key-given, merged-with_layer-given, numbers-numbered-given, numbers-whole_number-given,
+    schema-add_layers-given, schema-key_names-given, schema-impl-Schema-a-defindexes-given, schema-impl-Schema-a-item-given,
+    schema-named_prefabs-given, schema-words-given, sections-add_effects-given, sections-impl-Schema-a-attributes-given,
+    sections-impl-Schema-a-effects-given, sections-impl-Schema-a-levels-given, sections-impl-Schema-a-score_types-given,
+    sections-impl-Schema-a-string_lookup-given, sections-impl-Schema-a-values-given, sections-levels_in-given,
+    tables-differences-given, tables-has_row-given, tables-same_bytes-given, texts-impl-Texts-a-war_paints-given, texts-units-given, texts-utf8-given
+from Rattle.tf2_schema.specs use
+    AnEffect, AreAttributes, AreBelow, AreEffects, AreKeys, AreLayers, AreLevels, AreNumbered, AreScoreTypes, IsFound,
+    IsSchema, Shows, Tree, all_found, attributes, below_it, block_values, characters, different, each, each_shown,
+    effect_lists, effects, effects_in, encode_all, firsts, has_name, has_row, inherit, is_high, items, key_names,
+    level_lists, levels, levels_in, look_up, lookup_rows, marked, missing, names, number_after, numbered, piled,
+    prefab_names, row, rows, same_bytes, score_types, stack, string_lookup, then, tokens, told, units, units_after,
+    values, war_paints, whole_number, with_defindex, with_names, without_mark, words, words_after
+from Rattle.tf2_schema.types use sections-Level as Level
+from RattleOwnership.References use MutValue
+from native.List use drop, length
+from std.Bool use Bool, false, true
+from std.List use List, ◌++◌
+from std.Option use Option, none, some
+from std.Path use ◌≡◌
+
+-- ---- Merging
+
+abbrev pub merged-impl-Merged-a-get {𝓁} : merged-impl-Merged-a-get-given {𝓁, _}
+merged-impl-Merged-a-get = record {
+  loop-layer = λ now.
+      (tree : Tree) → Shows now.self.now.layers tree
+      → (so_far : Tree) × (above : List Keys)
+        × IsFound (look_up now.key.now so_far) now.found
+        × AreLayers now.layer-iterator above
+        × (piled above so_far ≡ tree);
+}
+
+abbrev pub merged-impl-Merged-a-names {𝓁} : merged-impl-Merged-a-names-given {𝓁, _}
+merged-impl-Merged-a-names = record {
+  loop-layer = λ now.
+      (tree : Tree) → Shows now.self.now.layers tree
+      → (so_far : Tree) × (above : List Keys)
+        × (each_shown now.names ≡ names so_far)
+        × AreLayers now.layer-iterator above
+        × (piled above so_far ≡ tree);
+}
+
+abbrev pub merged-with_layer {𝓁} : merged-with_layer-given {𝓁, _}
+merged-with_layer = record {
+  loop-left = λ now.
+      (tree : Tree) (keys : Keys) → IsFound (look_up now.key.now tree) now.args.below → now.layer.entries.now ≡ flat keys
+      → (so_far : Tree) × (rest : Keys)
+        × IsFound (look_up now.key.now so_far) now.found
+        × (now.left.entries.now ≡ flat rest)
+        × (inherit rest so_far ≡ inherit keys tree);
+  loop-left-measure = λ now. length now.left.entries.now;
+}
+
+abbrev pub merged-add_names {𝓁} : merged-add_names-given {𝓁, _}
+merged-add_names = record {
+  loop-left = λ now.
+      (keys : Keys) → now.layer.entries.now ≡ flat keys
+      → (rest : Keys)
+        × (now.left.entries.now ≡ flat rest)
+        × (with_names rest (each_shown now.names.old) ≡ with_names keys (each_shown now.args.names.old));
+  loop-left-measure = λ now. length now.left.entries.now;
+}
+
+abbrev pub merged-has_name {𝓁} : merged-has_name-given {𝓁, _}
+merged-has_name = record {
+  loop-other = λ now.
+      has_name (each_shown now.other-iterator) now.name.now ≡ has_name (each_shown now.names.now) now.name.now;
+}
+
+abbrev pub merged-same_key {𝓁} : merged-same_key-given {𝓁, _}
+merged-same_key = record {
+  loop-i = λ now.
+      now.i ≤ length now.a.now
+      × (length now.a.now ≡ length now.b.now)
+      × (same_key (drop now.i now.a.now) (drop now.i now.b.now) ≡ same_key now.a.now now.b.now);
+  loop-i-measure = λ now. length now.a - now.i;
+}
+
+-- ---- Numbers
+
+abbrev pub numbers-whole_number {𝓁} : numbers-whole_number-given {𝓁, _}
+numbers-whole_number = record {
+  loop-byte = λ now. number_after now.number now.byte-iterator ≡ whole_number now.text.now;
+}
+
+abbrev pub numbers-numbered {𝓁} : numbers-numbered-given {𝓁, _}
+numbers-numbered = record {
+  loop-left = λ now.
+      (keys : Keys) → now.section.entries.now ≡ flat keys
+      → (rest : Keys) × (before : List (ℕ × Keys))
+        × (now.left.entries.now ≡ flat rest)
+        × AreNumbered before now.blocks
+        × (before ++ numbered rest ≡ numbered keys);
+  loop-left-measure = λ now. length now.left.entries.now;
+}
+
+-- ---- Items
+
+abbrev pub schema-impl-Schema-a-defindexes {𝓁} : schema-impl-Schema-a-defindexes-given {𝓁, _}
+schema-impl-Schema-a-defindexes = record {
+  loop-defindex = λ now. now.numbers ++ firsts now.defindex-iterator ≡ firsts now.self.now.items;
+}
+
+abbrev pub schema-impl-Schema-a-item {𝓁} : schema-impl-Schema-a-item-given {𝓁, _}
+schema-impl-Schema-a-item = record {
+  loop-number = λ now.
+      (root : Keys) → IsSchema root now.self.now
+      → (rest : List (ℕ × Keys))
+        × AreNumbered rest now.number-iterator
+        × (with_defindex now.defindex rest ≡ with_defindex now.defindex (items root));
+}
+
+abbrev pub schema-add_layers {𝓁} : schema-add_layers-given {𝓁, _}
+schema-add_layers = record {
+  loop-prefab = λ now.
+      (known : Option Keys) (keys : Keys) → AreKeys known now.prefabs → now.own.entries.now ≡ flat keys
+      → (rest found : List Keys) × (added : List View)
+        × AreLayers now.prefab-iterator rest
+        × (now.layers.old ≡ now.args.layers.old ++ added)
+        × AreLayers added found
+        × (then (each (below_it now.depth known) rest) (λ more. some (found ++ more)) ≡ stack now.depth known keys);
+}
+
+abbrev pub schema-add_layers-size : Option View → View → ℕ → MutValue (List View) → ℕ
+schema-add_layers-size _ _ depth _ = depth
+
+abbrev pub schema-named_prefabs {𝓁} : schema-named_prefabs-given {𝓁, _}
+schema-named_prefabs = record {
+  loop-name = λ now.
+      (known keys : Keys) → now.all.entries.now ≡ flat known → now.own.entries.now ≡ flat keys
+      → (before : List Keys)
+        × AreLayers now.found before
+        × (before ++ all_found known now.name-iterator ≡ all_found known (prefab_names keys));
+}
+
+abbrev pub schema-words {𝓁} : schema-words-given {𝓁, _}
+schema-words = record {
+  loop-byte = λ now. now.words ++ words_after now.current now.byte-iterator ≡ words now.text.now;
+}
+
+abbrev pub schema-key_names {𝓁} : schema-key_names-given {𝓁, _}
+schema-key_names = record {
+  loop-left = λ now.
+      (inside : Keys) → now.keys.entries.now ≡ flat inside
+      → (rest : Keys)
+        × (now.left.entries.now ≡ flat rest)
+        × (each_shown now.names ++ key_names rest ≡ key_names inside);
+  loop-left-measure = λ now. length now.left.entries.now;
+}
+
+-- ---- Sections
+
+abbrev pub sections-add_effects {𝓁} : sections-add_effects-given {𝓁, _}
+sections-add_effects = record {
+  loop-id = λ now.
+      (keys : Keys) (before : List AnEffect) → now.list.entries.now ≡ flat keys → AreEffects before now.args.effects.old
+      → (rest : List (ℕ × Keys)) × (so_far : List AnEffect)
+        × AreNumbered rest now.id-iterator
+        × AreEffects so_far now.effects.old
+        × (so_far ++ effects_in now.kind rest ≡ before ++ effects_in now.kind (numbered keys));
+}
+
+abbrev pub sections-impl-Schema-a-effects {𝓁} : sections-impl-Schema-a-effects-given {𝓁, _}
+sections-impl-Schema-a-effects = record {
+  loop-left = λ now.
+      (root : Keys) → IsSchema root now.self.now
+      → (rest : Keys) × (before : List AnEffect)
+        × (now.left.entries.now ≡ flat rest)
+        × AreEffects before now.effects
+        × (before ++ effect_lists rest ≡ effects root);
+  loop-left-measure = λ now. length now.left.entries.now;
+}
+
+abbrev pub sections-impl-Schema-a-attributes {𝓁} : sections-impl-Schema-a-attributes-given {𝓁, _}
+sections-impl-Schema-a-attributes = record {
+  loop-defindex = λ now.
+      (root : Keys) → IsSchema root now.self.now
+      → (rest before : List (ℕ × Keys))
+        × AreNumbered rest now.defindex-iterator
+        × AreAttributes before now.attributes
+        × (before ++ rest ≡ attributes root);
+}
+
+abbrev pub sections-impl-Schema-a-score_types {𝓁} : sections-impl-Schema-a-score_types-given {𝓁, _}
+sections-impl-Schema-a-score_types = record {
+  loop-id = λ now.
+      (root : Keys) → IsSchema root now.self.now
+      → (rest before : List (ℕ × Keys))
+        × AreNumbered rest now.id-iterator
+        × AreScoreTypes before now.kinds
+        × (before ++ rest ≡ score_types root);
+}
+
+abbrev pub sections-impl-Schema-a-levels {𝓁} : sections-impl-Schema-a-levels-given {𝓁, _}
+sections-impl-Schema-a-levels = record {
+  loop-left = λ now.
+      (root : Keys) → IsSchema root now.self.now
+      → (rest : Keys) × (before : List (List ℕ × List Level))
+        × (now.left.entries.now ≡ flat rest)
+        × AreLevels before now.lists
+        × (before ++ level_lists rest ≡ levels root);
+  loop-left-measure = λ now. length now.left.entries.now;
+}
+
+abbrev pub sections-levels_in {𝓁} : sections-levels_in-given {𝓁, _}
+sections-levels_in = record {
+  loop-level = λ now.
+      (keys : Keys) → now.list.entries.now ≡ flat keys
+      → (rest : List (ℕ × Keys))
+        × AreNumbered rest now.level-iterator
+        × (now.levels ++ levels_in rest ≡ levels_in (numbered keys));
+}
+
+abbrev pub sections-impl-Schema-a-values {𝓁} : sections-impl-Schema-a-values-given {𝓁, _}
+sections-impl-Schema-a-values = record {
+  loop-left = λ now.
+      (root : Keys) → IsSchema root now.self.now
+      → (rest : Keys)
+        × (now.left.entries.now ≡ flat rest)
+        × (rows now.rows ++ block_values rest ≡ values now.args.section.now root);
+  loop-left-measure = λ now. length now.left.entries.now;
+}
+
+abbrev pub sections-impl-Schema-a-string_lookup {𝓁} : sections-impl-Schema-a-string_lookup-given {𝓁, _}
+sections-impl-Schema-a-string_lookup = record {
+  loop-left = λ now.
+      (root : Keys) → IsSchema root now.self.now
+      → (rest : Keys)
+        × (now.left.entries.now ≡ flat rest)
+        × (rows now.rows ++ lookup_rows rest ≡ string_lookup now.args.table.now root);
+  loop-left-measure = λ now. length now.left.entries.now;
+}
+
+-- ---- Tables
+
+abbrev pub tables-has_row {𝓁} : tables-has_row-given {𝓁, _}
+tables-has_row = record {
+  loop-other = λ now. has_row (rows now.other-iterator) (row now.row) ≡ has_row (rows now.rows.now) (row now.row);
+}
+
+abbrev pub tables-same_bytes {𝓁} : tables-same_bytes-given {𝓁, _}
+tables-same_bytes = record {
+  loop-i = λ now.
+      now.i ≤ length now.a.now
+      × (length now.a.now ≡ length now.b.now)
+      × (same_bytes (drop now.i now.a.now) (drop now.i now.b.now) ≡ same_bytes now.a.now now.b.now);
+  loop-i-measure = λ now. length now.a - now.i;
+}
+
+abbrev pub tables-differences {𝓁} : tables-differences-given {𝓁, _}
+tables-differences = record {
+  loop-row = λ now.
+      told now.differences ++ marked true (missing (rows now.row-iterator) (rows now.second.now))
+      ≡ marked true (missing (rows now.first.now) (rows now.second.now));
+  loop-row-2 = λ now.
+      told now.differences ++ marked false (missing (rows now.row-iterator) (rows now.first.now))
+      ≡ different (rows now.first.now) (rows now.second.now);
+}
+
+-- ---- Texts
+
+abbrev pub texts-impl-Texts-a-war_paints {𝓁} : texts-impl-Texts-a-war_paints-given {𝓁, _}
+texts-impl-Texts-a-war_paints = record {
+  loop-left = λ now.
+      (tokens : Keys) → now.self.tokens.entries.now ≡ flat tokens
+      → (rest : Keys)
+        × (now.left.entries.now ≡ flat rest)
+        × (rows now.rows ++ war_paints rest ≡ war_paints tokens);
+  loop-left-measure = λ now. length now.left.entries.now;
+}
+
+abbrev pub texts-units {𝓁} : texts-units-given {𝓁, _}
+texts-units = record {
+  loop-byte = λ now.
+      (then (units_after now.low now.byte-iterator) (λ more. some (now.units ++ more)) ≡ units now.text.now) × AreBelow now.units;
+}
+
+abbrev pub left_to_read : (at_start : Bool) → (high : Option ℕ) → List ℕ → List ℕ
+left_to_read true _ units = characters none (without_mark units)
+left_to_read false high units = characters high units
+
+-- Each unit is made of two bytes, and half of a pair is in its range, so that no number here is too large.
+abbrev pub texts-utf8 {𝓁} : texts-utf8-given {𝓁, _}
+texts-utf8 = record {
+  loop-unit = λ now.
+      ((first : ℕ) → now.high ≡ some first → is_high first ≡ true)
+      × (now.at_start ≡ true → now.high ≡ none)
+      × AreBelow now.unit-iterator
+      × (now.utf8 ++ encode_all (left_to_read now.at_start now.high now.unit-iterator)
+          ≡ encode_all (characters none (without_mark now.units)));
+}

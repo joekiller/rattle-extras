@@ -1,0 +1,4 @@
+-- The proofs that other crates may import, from `Rattle.tf2_schema.specs.Lemmas`.
+pub mod Layers
+pub mod Tables
+pub mod Circles

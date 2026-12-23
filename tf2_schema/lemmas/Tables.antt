@@ -1,0 +1,89 @@
+-- Two tables have no differences just if they have the same rows.
+
+from Prim.Native.Nat use ℕ
+from Rattle.tf2_schema.specs.Sections use
+    ARow, In, SameRows, different, further, has_row, in_front, marked, missing, same_bytes, told
+from Rattle.tf2_schema.types use tables-Difference as Difference
+from native.Bool use eqb
+from std.Bool use Bool, cond, false, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌↔◌, ◌⊎◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub same_bytes-refl : (a : List ℕ) → same_bytes a a ≡ true
+same_bytes-refl [] = refl
+same_bytes-refl (x ∷ a) = grind (same_bytes-refl a)
+
+pub same_bytes-same : (a b : List ℕ) → same_bytes a b ≡ true → a ≡ b
+same_bytes-same [] [] _ = refl
+same_bytes-same [] (_ ∷ _) is = absurd (grind only (is))
+same_bytes-same (_ ∷ _) [] is = absurd (grind only (is))
+same_bytes-same (x ∷ a) (y ∷ b) is =
+    let rest : same_bytes a b ≡ true = grind only (is) in
+    let first : x ≡ y = grind only (is) in
+    ap (λ c. c ∷ a) first ∙ ap (λ more. y ∷ more) (same_bytes-same a b rest)
+
+pub has_row-in : (rows : List ARow) (it : ARow) → has_row rows it ≡ true → In it rows
+has_row-in [] _ is = absurd (grind only (is))
+has_row-in ((n, name) ∷ rest) (m, other) is =
+    elim (cases (eqb n m && same_bytes name other)) [
+      | inl this ↦
+        let number : n ≡ m = grind only (this) in
+        let bytes : name ≡ other = same_bytes-same name other (grind only (this)) in
+        subst (λ (row : ARow). In (m, other) (row ∷ rest)) (sym (ap (λ n. (n, name)) number ∙ ap (λ name. (m, name)) bytes)) in_front
+      | inr isnt ↦ further (has_row-in rest (m, other) (grind only (is, isnt)))
+    ]
+  where
+    cases : (b : Bool) → (b ≡ true) ⊎ (b ≡ false)
+    cases true = inl refl
+    cases false = inr refl
+
+pub in-has_row : (rows : List ARow) (it : ARow) → In it rows → has_row rows it ≡ true
+in-has_row [] _ there = elim there [ ]
+in-has_row ((n, name) ∷ rest) _ in_front = grind (same_bytes-refl name)
+in-has_row ((n, name) ∷ rest) (m, other) (further there) = grind (in-has_row rest (m, other) there)
+
+pub none_missing : (first second : List ARow) → (missing first second ≡ []) ↔ ((it : ARow) → In it first → In it second)
+none_missing first second = (λ is it there. to first is it there, from first)
+  where
+    to : (first : List ARow) → missing first second ≡ [] → (it : ARow) → In it first → In it second
+    to [] _ _ there = elim there [ ]
+    to (one ∷ rest) is _ in_front = has_row-in second one (held (has_row second one) is)
+      where
+        held : (has : Bool) → cond has (missing rest second) (one ∷ missing rest second) ≡ [] → has ≡ true
+        held true _ = refl
+        held false is = absurd (grind only (is))
+    to (one ∷ rest) is it (further there) = to rest (rest_is (has_row second one) is) it there
+      where
+        rest_is : (has : Bool) → cond has (missing rest second) (one ∷ missing rest second) ≡ [] → missing rest second ≡ []
+        rest_is true is = is
+        rest_is false is = absurd (grind only (is))
+
+    from : (first : List ARow) → ((it : ARow) → In it first → In it second) → missing first second ≡ []
+    from [] _ = refl
+    from (one ∷ rest) all =
+        ap (λ has. cond has (missing rest second) (one ∷ missing rest second)) (in-has_row second one (all one in_front))
+          ∙ from rest (λ it there. all it (further there))
+
+pub marked_none : (is_first : Bool) (rows : List ARow) → marked is_first rows ≡ [] → rows ≡ []
+marked_none _ [] _ = refl
+marked_none _ (_ ∷ _) is = absurd (grind only (is))
+
+mod _ {A : Type 0} where
+  pub both_none : (one other : List A) → one ++ other ≡ [] → (one ≡ []) × (other ≡ [])
+  both_none [] other is = (refl, is)
+  both_none (_ ∷ _) other is = absurd (grind only (is))
+
+pub none_different : (first second : List ARow) → (different first second ≡ []) ↔ SameRows first second
+none_different first second =
+    ( λ is.
+        let (one, other) = both_none (marked true (missing first second)) (marked false (missing second first)) is in
+        ( (none_missing first second).0 (marked_none true (missing first second) one),
+          (none_missing second first).0 (marked_none false (missing second first) other) ),
+      λ same.
+        ap (λ rows. marked true rows ++ marked false (missing second first)) ((none_missing first second).1 same.0)
+          ∙ ap (marked false) ((none_missing second first).1 same.1) )
+
+pub nothing_told : (differences : List Difference) → told differences ≡ [] → differences ≡ []
+nothing_told [] _ = refl
+nothing_told (_ ∷ _) is = absurd (grind only (is))

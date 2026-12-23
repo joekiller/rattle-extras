@@ -5,7 +5,7 @@ General-purpose crates for [Rattle](https://github.com/anthropics/rattle), split
 | Crate | What it does | Checked |
 |---|---|---|
 | `op_ex` | Writes an operator once for its owned and borrowed forms | Proved safe, tested |
-| `repr_enum` | Enums with names and numbers | Proved safe, tested |
+| `repr_enum` | Enums with names and numbers | Proved safe, tested. Its enums can be proved, as described below |
 | `digest` | SHA-1, HMAC-SHA-1, Base64 and hexadecimal | Proved correct, as listed below, and tested |
 | `proved_hex` | Hexadecimal | Proved correct: decoding undoes encoding for any bytes |
 
@@ -36,6 +36,16 @@ What no contract covers:
 
 SHA-1 isn't collision resistant. It is here for protocols that still ask for it.
 
+### Proving an enum of `repr_enum`
+
+The macro doesn't know what your crate means by its names and numbers, so it states nothing about them itself. Your crate can, in its
+`specs/Impls.antt`, by giving the ghost members of the impls that the macro writes. For an enum `Quality` in `src/quality.rs`:
+
+- `quality-impl-crate-Enumerated-for-Quality-is_named` and `quality-impl-std-fmt-Display-for-Quality-shows` say which name is written.
+- `quality-impl-std-str-FromStr-for-Quality-from_str_gives` says which names are read.
+- `quality-impl-TryFrom-u32-for-Quality-try_from_gives` and `quality-impl-From-Quality-for-u32-from_gives` say which numbers it has. The
+  error holds the number that no variant has, as `UnknownNumber::new` promises.
+
 ## Building
 
 Rattle has no releases, so first build its compiler, as [its README](https://github.com/anthropics/rattle/blob/main/rattle/README.md#building-from-source)
@@ -44,7 +54,7 @@ says. Then put this folder beside that checkout, which has to be named `rattle`.
     bazel test //...    # proves every crate and runs its tests
     ./check.sh          # tests op_ex, repr_enum and digest with stable Rust, and proves nothing
 
-`op_ex`, `repr_enum` and `digest` are in Rattle's Rust dialect, so stable Rust builds them too, once the contracts of `digest` are
+`op_ex`, `repr_enum` and `digest` are in Rattle's Rust dialect, so stable Rust builds them too, once their contracts are
 taken out, as `check.sh` does. `proved_hex` is in Rattle's own dialect, which only Rattle reads.
 
 ## License

@@ -31,6 +31,8 @@
 //! assert_eq!(Quality::iter().count(), Quality::COUNT);
 //! ```
 
+#![dialect(Rust)]
+
 use std::fmt;
 use std::marker::PhantomData;
 
@@ -41,8 +43,12 @@ pub trait Enumerated: Sized + Copy + 'static {
     /// Every variant, in the order that they are declared.
     const VARIANTS: &'static [Self];
 
+    /// The name of each, for contracts. A crate gives it in its `specs/Impls.antt`.
+    ghost is_named: { Self → List ℕ → Type 0 } = { λ _ _. Unit };
+
     /// The name that `Display` writes.
-    fn name(&self) -> &'static str;
+    fn name(&self) -> &'static str
+        ensures { is_named self.now result.now };
 
     /// Goes through every variant, in the order that they are declared.
     fn iter() -> std::iter::Copied<std::slice::Iter<'static, Self>> {
@@ -69,7 +75,9 @@ pub struct UnknownNumber<E> {
 
 impl<E> UnknownNumber<E> {
     /// An error for this number.
-    pub fn new(number: u32) -> Self {
+    pub fn new(number: u32) -> Self
+        ensures { result.number ≡ number }
+    {
         Self { number, of: PhantomData }
     }
 }
